@@ -13,7 +13,7 @@ def resolve_database_url(config_path=None):
         return url
     config_path = Path(config_path or Path(__file__).parent / "data" / "postgres-url.txt")
     if not config_path.exists():
-        return None
+        raise ValueError("PostgreSQL connection is required: set DATABASE_URL or create data/postgres-url.txt")
     url = config_path.read_text(encoding="utf-8").strip()
     if not url:
         raise ValueError(f"PostgreSQL connection file is empty: {config_path}")

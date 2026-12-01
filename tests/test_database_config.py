@@ -2,6 +2,8 @@ import os
 import subprocess
 import sys
 
+import pytest
+
 from postgres_db import resolve_database_url
 
 
@@ -24,6 +26,12 @@ def test_empty_local_postgres_url_fails_clearly(tmp_path, monkeypatch):
         assert "postgres-url.txt" in str(error)
     else:
         raise AssertionError("Empty PostgreSQL setting was accepted")
+
+
+def test_missing_postgres_configuration_fails_instead_of_using_sqlite(tmp_path, monkeypatch):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    with pytest.raises(ValueError, match="PostgreSQL connection"):
+        resolve_database_url(tmp_path / "missing-postgres-url.txt")
 
 
 def test_explicit_sqlite_app_does_not_connect_to_configured_postgres(tmp_path):

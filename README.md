@@ -37,7 +37,7 @@ Open http://127.0.0.1:5174/login. The initial admin account is created only when
 
 ## PostgreSQL
 
-The app uses PostgreSQL when `DATABASE_URL` is set, or when `data/postgres-url.txt` contains a PostgreSQL connection URL. The environment variable takes priority. The local connection file is under `data/`, which is excluded from Git. Restart the backend after changing it. An explicit `db_path` passed to `create_app()` continues to use SQLite for isolated tests and migration checks.
+The app requires PostgreSQL through `DATABASE_URL` or a PostgreSQL connection URL in `data/postgres-url.txt`; it will not create a new SQLite database when configuration is missing. The environment variable takes priority. The local connection file is under `data/`, which is excluded from Git. Restart the backend after changing it. An explicit `db_path` passed to `create_app()` continues to use SQLite for isolated tests and migration checks.
 
 For an existing SQLite installation, stop the backend, back up `data/site.db`, create an empty PostgreSQL database, and run `python -m scripts.migrate_sqlite_to_postgres` with `DATABASE_URL` set. The migration preserves site, user, session, and booking IDs and refuses to write into a nonempty destination. Keep `data/uploads/` and `data/session.key` in place. Verify login, published pages, and enquiries before retiring the SQLite backup. To inspect the new database in pgAdmin 4, register the PostgreSQL server and open the Tablefront database.
 
