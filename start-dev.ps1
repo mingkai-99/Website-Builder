@@ -58,8 +58,8 @@ if ($Backend) {
             $parent = if ($server) { Get-CimInstance Win32_Process -Filter "ProcessId=$($server.ParentProcessId)" }
             $serverIsProject = $server -and $server.ExecutablePath -eq $venvPython
             $parentIsProject = $parent -and $parent.ExecutablePath -eq $venvPython -and
-                $parent.CommandLine -match 'uvicorn\s+app:app'
-            if (-not $server -or $server.CommandLine -notmatch 'uvicorn\s+app:app' -or
+                $parent.CommandLine -match 'uvicorn\s+asgi:app'
+            if (-not $server -or $server.CommandLine -notmatch 'uvicorn\s+asgi:app' -or
                 $server.CommandLine -notmatch "--port\s+$Port(?:\s|$)" -or
                 (-not $serverIsProject -and -not $parentIsProject)) {
                 throw "Port $Port is running Tablefront from an unrecognized process. Stop it manually before restarting."
@@ -93,7 +93,7 @@ if ($Backend) {
     $previousPreference = $ErrorActionPreference
     try {
         $ErrorActionPreference = 'Continue'
-        & $venvPython -c 'import fastapi, uvicorn, jinja2, multipart' 2>$null | Out-Null
+        & $venvPython -c 'import fastapi, uvicorn, jinja2, multipart, psycopg' 2>$null | Out-Null
         $dependenciesReady = $LASTEXITCODE -eq 0
     }
     finally {
@@ -128,7 +128,7 @@ if ($Backend) {
             }
         } -ArgumentList $loginUrl, $healthUrl | Out-Null
     }
-    & $venvPython -m uvicorn app:app --host 127.0.0.1 --port $Port --reload
+    & $venvPython -m uvicorn asgi:app --host 127.0.0.1 --port $Port --reload
     if ($LASTEXITCODE -ne 0) { throw "Tablefront exited with code $LASTEXITCODE." }
     return
 }

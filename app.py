@@ -15,6 +15,8 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
+import psycopg
+from postgres_db import PostgresConnection, initialize_postgres, resolve_database_url
 
 
 ROOT = Path(__file__).parent
@@ -244,7 +246,8 @@ def check_password(password, stored):
         return False
 
 
-def create_app(db_path=None, upload_dir=None):
+def create_app(db_path=None, upload_dir=None, database_url=None):
+    database_url = database_url or (resolve_database_url() if db_path is None else None)
     db_path = Path(db_path or os.getenv("DB_PATH", ROOT / "data" / "site.db"))
     upload_dir = Path(upload_dir or os.getenv("UPLOAD_DIR", ROOT / "data" / "uploads"))
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -255,13 +258,18 @@ def create_app(db_path=None, upload_dir=None):
     secret = secret_path.read_bytes()
 
     def connect():
+        if database_url:
+            return PostgresConnection(database_url)
         con = sqlite3.connect(db_path)
         con.row_factory = sqlite3.Row
         con.execute("PRAGMA foreign_keys=ON")
         return con
 
     with connect() as con:
-        con.executescript("""
+        if database_url:
+            initialize_postgres(con)
+        else:
+            con.executescript("""
             CREATE TABLE IF NOT EXISTS sites (
                 id INTEGER PRIMARY KEY, name TEXT NOT NULL, slug TEXT NOT NULL UNIQUE,
                 published INTEGER NOT NULL DEFAULT 0, custom_domain TEXT UNIQUE,
@@ -283,17 +291,17 @@ def create_app(db_path=None, upload_dir=None):
                 note TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
-        """)
-        columns = {row["name"] for row in con.execute("PRAGMA table_info(sites)")}
-        if "domain_active" not in columns:
-            con.execute("ALTER TABLE sites ADD COLUMN domain_active INTEGER NOT NULL DEFAULT 0")
-        if "template" not in columns:
-            con.execute("ALTER TABLE sites ADD COLUMN template TEXT NOT NULL DEFAULT 'fnb'")
-        if "plan" not in columns:
-            con.execute("ALTER TABLE sites ADD COLUMN plan TEXT NOT NULL DEFAULT 'premium'")
-        if "published_content" not in columns:
-            con.execute("ALTER TABLE sites ADD COLUMN published_content TEXT")
-            con.execute("UPDATE sites SET published_content=content WHERE published=1")
+            """)
+            columns = {row["name"] for row in con.execute("PRAGMA table_info(sites)")}
+            if "domain_active" not in columns:
+                con.execute("ALTER TABLE sites ADD COLUMN domain_active INTEGER NOT NULL DEFAULT 0")
+            if "template" not in columns:
+                con.execute("ALTER TABLE sites ADD COLUMN template TEXT NOT NULL DEFAULT 'fnb'")
+            if "plan" not in columns:
+                con.execute("ALTER TABLE sites ADD COLUMN plan TEXT NOT NULL DEFAULT 'premium'")
+            if "published_content" not in columns:
+                con.execute("ALTER TABLE sites ADD COLUMN published_content TEXT")
+                con.execute("UPDATE sites SET published_content=content WHERE published=1")
         demo_mode = os.getenv("TABLEFRONT_DEMO_ACCOUNTS") == "1"
         admin_email = os.getenv("ADMIN_EMAIL", "admin@local.test").strip().lower()
         admin_password = os.getenv("ADMIN_PASSWORD")
@@ -305,8 +313,8 @@ def create_app(db_path=None, upload_dir=None):
                 con.execute("INSERT INTO users(email,password_hash,role) VALUES(?,?,'admin')",
                             (admin_email, hash_password(admin_password)))
         if demo_mode and not con.execute("SELECT id FROM users WHERE role='client'").fetchone():
-            site_id = con.execute("INSERT INTO sites(name,slug,content) VALUES(?,?,?)",
-                                  ("Your Restaurant", "your-restaurant", json.dumps(DEFAULT_SITE))).lastrowid
+            site_id = con.execute("INSERT INTO sites(name,slug,content) VALUES(?,?,?) RETURNING id",
+                                  ("Your Restaurant", "your-restaurant", json.dumps(DEFAULT_SITE))).fetchone()["id"]
             con.execute("INSERT INTO users(email,password_hash,role,site_id) VALUES(?,?,'client',?)",
                         ("client@gmail.com", hash_password("Test@1234"), site_id))
 
@@ -419,11 +427,11 @@ def create_app(db_path=None, upload_dir=None):
         content = dict(pack["defaults"])
         try:
             with connect() as con:
-                site_id = con.execute("INSERT INTO sites(name,slug,template,plan,content) VALUES(?,?,?,?,?)",
-                                      (data.name.strip(), slug, pack["key"], data.plan, json.dumps(content))).lastrowid
+                site_id = con.execute("INSERT INTO sites(name,slug,template,plan,content) VALUES(?,?,?,?,?) RETURNING id",
+                                      (data.name.strip(), slug, pack["key"], data.plan, json.dumps(content))).fetchone()["id"]
                 con.execute("INSERT INTO users(email,password_hash,role,site_id) VALUES(?,?,'client',?)",
                             (email, hash_password(data.password), site_id))
-        except sqlite3.IntegrityError:
+        except (sqlite3.IntegrityError, psycopg.IntegrityError):
             raise HTTPException(400, "Slug or email already in use")
         return {"id": site_id, "name": data.name.strip(), "slug": slug, "email": email, "template": pack["key"], "plan": data.plan}
 
@@ -573,7 +581,7 @@ def create_app(db_path=None, upload_dir=None):
                 con.execute("""UPDATE sites SET published=1,published_content=content,custom_domain=?,
                     domain_active=CASE WHEN COALESCE(custom_domain,'')=COALESCE(?,'') THEN domain_active ELSE 0 END
                     WHERE id=?""", (domain, domain, user["site_id"]))
-        except sqlite3.IntegrityError:
+        except (sqlite3.IntegrityError, psycopg.IntegrityError):
             raise HTTPException(400, "Domain already in use")
         return {"published": True}
 
@@ -681,8 +689,8 @@ def create_app(db_path=None, upload_dir=None):
             if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", data.time):
                 raise HTTPException(400, "Invalid time")
             booking_id = con.execute("""INSERT INTO bookings(site_id,name,email,phone,date,time,guests,note)
-                VALUES(?,?,?,?,?,?,?,?)""", (row["id"], data.name.strip(), data.email.strip(), data.phone.strip(),
-                data.date, data.time, data.guests, data.note.strip())).lastrowid
+                VALUES(?,?,?,?,?,?,?,?) RETURNING id""", (row["id"], data.name.strip(), data.email.strip(), data.phone.strip(),
+                data.date, data.time, data.guests, data.note.strip())).fetchone()["id"]
         return {"id": booking_id, "status": "pending"}
 
     def render_site(request, row, site_override=None, is_preview=False):
@@ -860,6 +868,3 @@ def create_app(db_path=None, upload_dir=None):
         return RedirectResponse("/admin" if user and user["role"] == "admin" else "/builder" if user else "/login")
 
     return app
-
-
-app = create_app()
