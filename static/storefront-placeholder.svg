@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 360" role="img" aria-label="Example shopfront">
+  <rect width="600" height="360" fill="#e9dfd2"/>
+  <rect y="282" width="600" height="78" fill="#d6c5b1"/>
+  <rect x="92" y="62" width="416" height="246" rx="5" fill="#f8f1e8" stroke="#b99e86" stroke-width="4"/>
+  <rect x="104" y="81" width="392" height="54" rx="4" fill="#815c45"/>
+  <text x="300" y="116" text-anchor="middle" fill="#fffaf3" font-family="Georgia,serif" font-size="28" font-weight="bold">YOUR SHOP</text>
+  <path d="M104 137h392v48c-10 14-30 14-40 0-10 14-30 14-40 0-10 14-30 14-40 0-10 14-30 14-40 0-10 14-30 14-40 0-10 14-30 14-40 0-10 14-30 14-40 0-10 14-30 14-40 0-10 14-30 14-40 0-10 14-30 14-40 0z" fill="#a66d4c"/>
+  <path d="M144 137v48m80-48v48m80-48v48m80-48v48m80-48v48" stroke="#f8f1e8" stroke-width="38"/>
+  <rect x="137" y="204" width="110" height="74" fill="#cbd9d6" stroke="#9a8b7c" stroke-width="4"/>
+  <rect x="266" y="204" width="108" height="104" fill="#cbd9d6" stroke="#9a8b7c" stroke-width="4"/>
+  <rect x="394" y="204" width="68" height="74" fill="#cbd9d6" stroke="#9a8b7c" stroke-width="4"/>
+  <circle cx="353" cy="258" r="5" fill="#815c45"/>
+</svg>

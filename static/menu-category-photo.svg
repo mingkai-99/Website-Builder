@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 320">
+  <rect width="600" height="320" rx="10" fill="#f3ecdf"/>
+  <rect x="7" y="7" width="586" height="306" rx="7" fill="#fffaf3" stroke="#d8c8b7"/>
+  <text x="35" y="48" fill="#46372c" font-family="Georgia,serif" font-size="32">The menu</text>
+  <rect x="35" y="65" width="155" height="32" rx="16" fill="#965b39"/>
+  <rect x="200" y="65" width="155" height="32" rx="16" fill="#eee2d1"/>
+  <text x="70" y="86" fill="#fff" font-family="Arial,sans-serif" font-size="15" font-weight="700">Category 1</text>
+  <text x="236" y="86" fill="#5f5146" font-family="Arial,sans-serif" font-size="15" font-weight="700">Category 2</text>
+  <rect x="30" y="112" width="255" height="184" rx="7" fill="#fff" stroke="#e5d6c5"/>
+  <rect x="315" y="112" width="255" height="184" rx="7" fill="#fff" stroke="#e5d6c5"/>
+  <rect x="38" y="121" width="239" height="116" rx="5" fill="#d7b997"/>
+  <rect x="323" y="121" width="239" height="116" rx="5" fill="#d7b997"/>
+  <text x="44" y="269" fill="#46372c" font-family="Georgia,serif" font-size="19" font-weight="700">Menu item 1</text>
+  <text x="216" y="269" fill="#965b39" font-family="Arial,sans-serif" font-size="12" font-weight="700">RM --</text>
+  <text x="329" y="269" fill="#46372c" font-family="Georgia,serif" font-size="19" font-weight="700">Menu item 2</text>
+  <text x="501" y="269" fill="#965b39" font-family="Arial,sans-serif" font-size="12" font-weight="700">RM --</text>
+</svg>

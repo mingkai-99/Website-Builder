@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 220">
+  <rect width="600" height="220" rx="9" fill="#f1e9dc"/>
+  <rect x="7" y="6" width="586" height="208" rx="5" fill="#fffaf3" stroke="#d8c8b7"/>
+  <text x="25" y="29" fill="#45392f" font-family="Georgia,serif" font-size="14" font-weight="700">Your Restaurant</text>
+  <path d="M7 40h586" stroke="#e8dfd2"/>
+  <text x="30" y="76" fill="#45392f" font-family="Georgia,serif" font-size="20" font-weight="700">Your Restaurant</text>
+  <text x="30" y="96" fill="#7b6b5c" font-family="Arial,sans-serif" font-size="11">Fresh food, warm welcome.</text>
+  <text x="291" y="76" fill="#45392f" font-family="Arial,sans-serif" font-size="13" font-weight="700">Explore</text>
+  <text x="291" y="99" fill="#7b6b5c" font-family="Arial,sans-serif" font-size="10">Menu</text>
+  <text x="291" y="120" fill="#7b6b5c" font-family="Arial,sans-serif" font-size="10">Locations</text>
+  <text x="417" y="76" fill="#45392f" font-family="Arial,sans-serif" font-size="13" font-weight="700">Visit &amp; contact</text>
+  <text x="417" y="99" fill="#7b6b5c" font-family="Arial,sans-serif" font-size="10">012-3456789</text>
+  <text x="417" y="120" fill="#7b6b5c" font-family="Arial,sans-serif" font-size="10">food@example.com</text>
+  <text x="417" y="144" fill="#45392f" font-family="Arial,sans-serif" font-size="13" font-weight="700">Social media</text>
+  <g fill="#45392f" font-family="Arial,sans-serif" font-size="13" font-weight="700"><text x="418" y="163">f</text><text x="438" y="163">◎</text><text x="461" y="163">▶</text><text x="485" y="163">●</text></g>
+  <path d="M30 175h540" stroke="#d9c9b7"/>
+  <text x="30" y="196" fill="#7b6b5c" font-family="Arial,sans-serif" font-size="10">Made with Tablefront</text>
+</svg>

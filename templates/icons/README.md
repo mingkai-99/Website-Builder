@@ -1,0 +1,1 @@
+Social icons except the generic LinkedIn link symbol are from Simple Icons 16.35.0 (CC0-1.0): https://github.com/simple-icons/simple-icons. Brand names and marks remain trademarks of their respective owners.

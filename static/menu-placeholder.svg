@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180" role="img" aria-labelledby="title">
+  <title id="title">Menu picture placeholder</title>
+  <rect width="320" height="180" fill="#f2e8d9"/>
+  <circle cx="167" cy="90" r="55" fill="#fffaf3" stroke="#c9a78d" stroke-width="4"/>
+  <circle cx="167" cy="90" r="36" fill="none" stroke="#dfc6ae" stroke-width="3"/>
+  <path d="M58 48v81m12-81v81m12-81v81m-12 0v14" fill="none" stroke="#965b39" stroke-width="5" stroke-linecap="round"/>
+  <path d="M264 48c-22 15-18 42 0 45v50" fill="none" stroke="#965b39" stroke-width="5" stroke-linecap="round"/>
+</svg>
