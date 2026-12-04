@@ -98,6 +98,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const port = Number(process.env.TABLEFRONT_WEB_PORT || 5174);
   const backendPort = Number(process.env.TABLEFRONT_BACKEND_PORT || 8000);
   createDevServer({ backendPort }).listen(port, '127.0.0.1', () => {
-    process.stdout.write(`Tablefront web: http://127.0.0.1:${port}/login (backend :${backendPort})\n`);
+    process.stdout.write(`SiteGenie web: http://127.0.0.1:${port}/login (backend :${backendPort})\n`);
   });
 }

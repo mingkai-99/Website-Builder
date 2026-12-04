@@ -1,13 +1,17 @@
 import json
+import json
 import os
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from datetime import date, timedelta
 from pathlib import Path
+from threading import Event
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app import create_app
+from scripts.provision_custom_domains import ProvisionError, process_request_file
 
 
 @pytest.fixture
@@ -23,12 +27,100 @@ def login(client, email, password):
     return client.post("/api/login", json={"email": email, "password": password})
 
 
-def make_client(client, name="Kopi & Co", slug="kopi", email="owner@kopi.test", password="OwnerPass123!", plan="premium"):
+def make_client(client, name="Kopi & Co", slug="kopi", email="owner@kopi.test", password="OwnerPass123!", plan="premium", ready=True):
     assert login(client, "admin@example.com", "AdminPass123!").status_code == 200
     response = client.post("/api/admin/clients", json={"name": name, "slug": slug, "email": email, "password": password, "plan": plan})
     assert response.status_code == 201, response.text
     client.post("/api/logout")
+    if ready:
+        assert login(client, email, password).status_code == 200
+        progress = {step: True for step in client.get("/api/client/site").json()["template_progress"]}
+        assert client.put("/api/client/site", json={"template_progress": progress, "info_saved": True}).status_code == 200
+        client.post("/api/logout")
     return response.json()
+
+
+def test_admin_assigns_one_external_host_per_client(client):
+    login(client, "admin@example.com", "AdminPass123!")
+    payload = {"name": "Cloud Trial", "slug": "cloud-trial", "email": "cloud@test.com", "password": "OwnerPass123!", "plan": "premium"}
+    missing = client.post("/api/admin/clients", json=payload)
+    assert missing.status_code == 201  # existing API clients retain the SiteGenie default
+    cloud = client.post("/api/admin/clients", json={**payload, "name": "Cloud", "slug": "cloud", "email": "c@test.com", "hosting_provider": "cloudflare"})
+    hostinger = client.post("/api/admin/clients", json={**payload, "name": "Hostinger", "slug": "hostinger", "email": "h@test.com", "hosting_provider": "hostinger"})
+    assert cloud.status_code == hostinger.status_code == 201
+    assert cloud.json()["hosting_provider"] == "cloudflare"
+    assert hostinger.json()["hosting_provider"] == "hostinger"
+    rows = {row["slug"]: row for row in client.get("/api/admin/clients").json()}
+    assert rows["cloud"]["hosting_provider"] == "cloudflare"
+    assert rows["hostinger"]["hosting_provider"] == "hostinger"
+    assert client.post("/api/admin/clients", json={**payload, "slug": "bad-host", "email": "bad@test.com", "hosting_provider": "unknown"}).status_code == 400
+    page = client.get("/admin").text
+    assert 'name="hosting_provider"' in page
+    assert 'value="cloudflare"' in page and 'value="hostinger"' in page
+
+
+def test_external_host_publish_reports_missing_configuration(client):
+    login(client, "admin@example.com", "AdminPass123!")
+    created = client.post("/api/admin/clients", json={"name": "Cloud", "slug": "cloud", "email": "cloud@test.com", "password": "OwnerPass123!", "plan": "premium", "hosting_provider": "cloudflare"})
+    assert created.status_code == 201
+    client.post("/api/logout")
+    login(client, "cloud@test.com", "OwnerPass123!")
+    progress = {step: True for step in client.get("/api/client/site").json()["template_progress"]}
+    assert client.put("/api/client/site", json={"template_progress": progress, "info_saved": True}).status_code == 200
+    assert client.post("/api/client/publish").status_code == 200
+    import time
+    for _ in range(100):
+        status = client.get("/api/client/publish-status").json()
+        if status["state"] == "failed":
+            break
+        time.sleep(0.02)
+    assert status["host"] == "Cloudflare"
+    assert status["state"] == "failed"
+    assert "not configured" in status["error"]
+    client.post("/api/logout")
+    login(client, "admin@example.com", "AdminPass123!")
+    row = next(item for item in client.get("/api/admin/clients").json() if item["id"] == created.json()["id"])
+    assert row["publish_state"] == "failed"
+
+
+def test_cloudflare_publish_and_custom_domain_activation(client, tmp_path):
+    from hosting import CloudflarePagesHosting, DeployResult
+    provider = CloudflarePagesHosting("account", "token", {"cloud": "cloud-test"})
+    releases = []
+    provider.deploy = lambda slug, path: releases.append((slug, Path(path))) or DeployResult(True)
+    provider.attach_domain = lambda slug, domain: DeployResult(True)
+    provider.domain_status = lambda slug, domain: "active"
+    client.app.state.external_hosting["cloudflare"] = provider
+    login(client, "admin@example.com", "AdminPass123!")
+    created = client.post("/api/admin/clients", json={"name": "Cloud", "slug": "cloud", "email": "cloud@test.com", "password": "OwnerPass123!", "plan": "premium", "hosting_provider": "cloudflare"}).json()
+    client.post("/api/logout")
+    login(client, "cloud@test.com", "OwnerPass123!")
+    progress = {step: True for step in client.get("/api/client/site").json()["template_progress"]}
+    assert client.put("/api/client/site", json={"template_progress": progress, "info_saved": True, "custom_domain": "www.example.com"}).status_code == 200
+    assert 'data-cname-target="cloud-test.pages.dev"' in client.get("/builder").text
+    assert client.post("/api/client/publish").status_code == 200
+    status = wait_for_publish(client)
+    assert status["state"] == "live" and status["hosting_url"] == "https://cloud-test.pages.dev"
+    assert releases and releases[0][0] == "cloud"
+    assert 'window.SITE_API_BASE=""' in (releases[0][1] / "index.html").read_text(encoding="utf-8")
+    client.post("/api/logout")
+    login(client, "admin@example.com", "AdminPass123!")
+    assert client.post(f"/api/admin/clients/{created['id']}/domain/activate").json()["state"] in ("queued", "active")
+    assert client.get(f"/api/admin/clients/{created['id']}/domain/status").json()["state"] == "active"
+    row = next(row for row in client.get("/api/admin/clients").json() if row["id"] == created["id"])
+    assert row["domain_active"] == 1
+
+
+def test_cloudflare_enquiry_needs_whatsapp_before_publish(client):
+    login(client, "admin@example.com", "AdminPass123!")
+    client.post("/api/admin/clients", json={"name": "Cloud", "slug": "cloud", "email": "cloud@test.com", "password": "OwnerPass123!", "plan": "premium", "hosting_provider": "cloudflare"})
+    client.post("/api/logout")
+    login(client, "cloud@test.com", "OwnerPass123!")
+    progress = {step: True for step in client.get("/api/client/site").json()["template_progress"]}
+    assert client.put("/api/client/site", json={"template_progress": progress, "info_saved": True, "booking_enabled": True}).status_code == 200
+    response = client.post("/api/client/publish")
+    assert response.status_code == 400
+    assert "WhatsApp" in response.json()["detail"]
 
 
 def test_builder_guides_menu_and_publishing(client):
@@ -45,6 +137,41 @@ def test_builder_guides_menu_and_publishing(client):
     assert 'data-template-panel="about-style"' in page
     assert 'data-template-panel="promotion-style"' in page
     assert 'data-template-panel="style"' in page
+    assert 'data-stage="domain"' not in page
+    assert 'data-stage="publish" type="button"><span>3</span> URL &amp; website status</button>' in page
+    assert page.index('id="panel-settings"') < page.index('id="panel-publish"')
+
+
+def test_builder_shows_configured_dns_destination(client, monkeypatch):
+    monkeypatch.setenv("SITEGENIE_PUBLIC_IPV4", "203.0.113.24")
+    make_client(client)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    page = client.get("/builder").text
+    assert 'id="panel-settings"' in page
+    assert 'data-dns-ipv4="203.0.113.24"' in page
+    assert 'id="dns-record"' in page
+    assert 'id="copy-dns-record"' in page
+    assert 'id="dns-host-hint"' in page
+    assert 'TTL' in page[page.index('id="dns-record"'):page.index('id="dns-unavailable"')]
+
+
+def test_builder_with_no_dns_destination_does_not_guess(client, monkeypatch):
+    monkeypatch.delenv("SITEGENIE_PUBLIC_IPV4", raising=False)
+    make_client(client)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    page = client.get("/builder").text
+    assert 'data-dns-ipv4=""' in page
+    assert 'id="dns-unavailable"' in page
+    assert 'Ask your SiteGenie admin for the address your domain provider should use.' in page
+
+
+def test_builder_rejects_invalid_dns_destination(client, monkeypatch):
+    monkeypatch.setenv("SITEGENIE_PUBLIC_IPV4", "not-an-address")
+    make_client(client)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    page = client.get("/builder").text
+    assert 'data-dns-ipv4=""' in page
+    assert 'not-an-address' not in page
 
 
 def test_admin_creates_client_and_client_can_login(client):
@@ -53,6 +180,57 @@ def test_admin_creates_client_and_client_can_login(client):
     assert created["slug"] == "kopi"
     assert login(client, "owner@kopi.test", "OwnerPass123!").status_code == 200
     assert client.get("/api/client/site").json()["name"] == "Kopi & Co"
+
+
+def test_admin_edits_client_account_and_optional_password(client):
+    created = make_client(client)
+    assert login(client, "admin@example.com", "AdminPass123!").status_code == 200
+    response = client.patch(f"/api/admin/clients/{created['id']}", json={
+        "name": "Kopi House", "email": "newowner@kopi.test", "password": "NewOwnerPass123!",
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()["name"] == "Kopi House"
+    assert response.json()["email"] == "newowner@kopi.test"
+    row = client.get("/api/admin/clients").json()[0]
+    assert (row["name"], row["owner_email"], row["slug"], row["plan"]) == ("Kopi House", "newowner@kopi.test", "kopi", "premium")
+    client.post("/api/logout")
+    assert login(client, "owner@kopi.test", "OwnerPass123!").status_code == 401
+    assert login(client, "newowner@kopi.test", "OwnerPass123!").status_code == 401
+    assert login(client, "newowner@kopi.test", "NewOwnerPass123!").status_code == 200
+
+
+def test_admin_blank_password_keeps_existing_login_and_duplicate_email_rolls_back(client):
+    first = make_client(client)
+    make_client(client, name="Other", slug="other", email="other@test.com")
+    assert login(client, "admin@example.com", "AdminPass123!").status_code == 200
+    duplicate = client.patch(f"/api/admin/clients/{first['id']}", json={
+        "name": "Changed name", "email": "other@test.com", "password": "",
+    })
+    assert duplicate.status_code == 409
+    unchanged = next(item for item in client.get("/api/admin/clients").json() if item["id"] == first["id"])
+    assert (unchanged["name"], unchanged["owner_email"]) == ("Kopi & Co", "owner@kopi.test")
+    assert client.patch(f"/api/admin/clients/{first['id']}", json={
+        "name": "Kopi Updated", "email": "updated@kopi.test", "password": "",
+    }).status_code == 200
+    row = next(item for item in client.get("/api/admin/clients").json() if item["id"] == first["id"])
+    assert row["name"] == "Kopi Updated"
+    assert row["owner_email"] == "updated@kopi.test"
+    client.post("/api/logout")
+    assert login(client, "updated@kopi.test", "OwnerPass123!").status_code == 200
+
+
+def test_only_admin_can_edit_a_client(client):
+    created = make_client(client)
+    payload = {"name": "Changed", "email": "changed@kopi.test", "password": ""}
+    assert client.patch(f"/api/admin/clients/{created['id']}", json=payload).status_code == 403
+    assert login(client, "owner@kopi.test", "OwnerPass123!").status_code == 200
+    assert client.patch(f"/api/admin/clients/{created['id']}", json=payload).status_code == 403
+    client.post("/api/logout")
+    assert login(client, "admin@example.com", "AdminPass123!").status_code == 200
+    assert client.patch("/api/admin/clients/999999", json=payload).status_code == 404
+    assert client.patch(f"/api/admin/clients/{created['id']}", json={"name": "  ", "email": "changed@kopi.test"}).status_code == 400
+    assert client.patch(f"/api/admin/clients/{created['id']}", json={"name": "Changed", "email": "invalid", "password": ""}).status_code == 400
+    assert client.patch(f"/api/admin/clients/{created['id']}", json={"name": "Changed", "email": "changed@kopi.test", "password": "short"}).status_code == 400
 
 
 def test_admin_assigns_basic_or_premium_plan(client):
@@ -139,12 +317,15 @@ def test_basic_builder_has_no_premium_controls(client):
     make_client(client, plan="basic")
     login(client, "owner@kopi.test", "OwnerPass123!")
     page = client.get("/builder").text
-    assert 'data-panel="hero">3. Main<' in page
+    assert 'data-panel="header">1. Header layout<' in page
+    assert 'data-panel="hero">2. Main<' in page
+    assert 'data-panel="theme">7. Theme<' in page
     assert 'data-panel="promotion-style"' not in page
     assert 'data-panel="booking-style"' not in page
     assert 'data-panel="career-style"' not in page
     assert 'data-theme="custom" type="button" hidden' in page
     assert 'data-stage="domain"' not in page
+    assert 'data-stage="publish" type="button"><span>3</span> Website status</button>' in page
     assert 'data-stage="bookings"' not in page
 
 
@@ -227,6 +408,22 @@ def test_uploaded_menu_pages_preview_and_publish(client):
     assert client.put("/api/client/site", json=draft).status_code == 200
     assert client.post("/api/client/publish").status_code == 200
     assert "uploaded-menu-book" in client.get("/s/kopi").text
+
+
+def test_uploaded_flipbook_can_mark_its_first_page_as_cover(client):
+    make_client(client)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    assert client.get("/api/client/site").json()["menu_has_cover"] is False
+    pages = [f"/uploads/1/{index:032x}.png" for index in range(1, 6)]
+    settings = {"menu_source": "upload", "menu_style": "flip", "menu_orientation": "portrait", "menu_pages": pages, "menu_has_cover": True}
+    preview = client.post("/api/client/preview", json=settings)
+    assert preview.status_code == 200
+    assert 'data-has-cover="true"' in preview.text
+    assert client.put("/api/client/site", json=settings).status_code == 200
+    assert client.get("/api/client/site").json()["menu_has_cover"] is True
+    assert 'id="menu-has-cover"' in client.get("/builder").text
+    assert client.post("/api/client/preview", json={"menu_has_cover": "yes"}).status_code == 400
+    assert client.put("/api/client/site", json={"menu_has_cover": "yes"}).status_code == 400
 
 
 def test_uploaded_menu_single_page_viewer_preview_and_publish(client):
@@ -678,6 +875,55 @@ def test_booking_disabled_then_enabled(client):
     assert client.patch(f"/api/client/bookings/{bookings[0]['id']}", json={"status": "confirmed"}).status_code == 200
 
 
+def test_whatsapp_booking_number_is_validated_and_published(client):
+    make_client(client)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    assert client.put("/api/client/site", json={"booking_whatsapp": "not a number"}).status_code == 400
+    saved = client.put("/api/client/site", json={"booking_enabled": True, "booking_whatsapp": "60111222333"})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["booking_whatsapp"] == "60111222333"
+    assert client.post("/api/client/publish").status_code == 200
+    page = client.get("/s/kopi").text
+    assert 'window.BOOKING_WHATSAPP="60111222333"' in page
+    assert "Request booking via WhatsApp" in page
+
+
+def test_whatsapp_booking_attempt_is_just_a_record_and_rejects_other_origins(client):
+    make_client(client)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    assert client.put("/api/client/site", json={"booking_enabled": True, "booking_whatsapp": "60111222333", "custom_domain": "kopi.example.com"}).status_code == 200
+    assert client.post("/api/client/publish").status_code == 200
+    attempt = {"name": "Amira", "email": "amira@test.com", "phone": "+60123456789", "date": (date.today() + timedelta(days=10)).isoformat(), "time": "19:00", "guests": 2}
+    denied = client.post("/api/public/kopi/booking-attempts", json=attempt, headers={"Origin": "https://evil.example"})
+    assert denied.status_code == 403
+    allowed = client.post("/api/public/kopi/booking-attempts", json=attempt, headers={"Origin": "https://kopi.example.com"})
+    assert allowed.status_code == 201, allowed.text
+    assert allowed.headers["access-control-allow-origin"] == "https://kopi.example.com"
+    assert allowed.json()["status"] == "started"
+    preflight = client.options("/api/public/kopi/booking-attempts", headers={"Origin": "https://kopi.example.com", "Access-Control-Request-Method": "POST"})
+    assert preflight.status_code == 204
+    assert preflight.headers["access-control-allow-origin"] == "https://kopi.example.com"
+    records = client.get("/api/client/bookings").json()
+    assert len(records) == 1 and records[0]["status"] == "started"
+
+
+def test_builder_exposes_cname_target_from_environment(client, monkeypatch):
+    make_client(client)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    monkeypatch.setenv("SITEGENIE_CNAME_TARGET", "Sites.Example.NET.")
+    assert 'data-cname-target="sites.example.net"' in client.get("/builder").text
+    monkeypatch.setenv("SITEGENIE_CNAME_TARGET", "not a host")
+    assert 'data-cname-target=""' in client.get("/builder").text
+
+
+def test_removed_droplet_endpoints_are_gone(client):
+    make_client(client)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    assert client.get("/api/client/deploy").status_code == 404
+    assert client.get("/api/client/deploy/setup.sh").status_code == 404
+    assert "deploy" not in client.post("/api/client/publish").json()
+
+
 def test_booking_notice_is_configurable_and_only_live_after_publish(client):
     make_client(client)
     login(client, "owner@kopi.test", "OwnerPass123!")
@@ -703,7 +949,7 @@ def test_reservation_notice_setting_is_in_website_info(client):
     info_tabs = page.split('<nav class="info-steps"', 1)[1].split('</nav>', 1)[0]
     template_panel = page.split('<section id="panel-booking-style"', 1)[1].split('</section>', 1)[0]
     info_panel = page.split('<section id="panel-reservation"', 1)[1].split('</section>', 1)[0]
-    assert 'data-panel="booking-style">8. Reservation layout</button>' in template_tab
+    assert 'data-panel="booking-style">7. Reservation layout</button>' in template_tab
     assert '<h2>Reservation</h2>' in template_panel
     assert 'booking-notice-days' not in template_panel
     assert 'data-panel="reservation"' in info_tabs
@@ -736,7 +982,159 @@ def test_short_notice_enquiry_can_still_be_submitted(client):
     assert response.json()["status"] == "pending"
 
 
-def test_domain_routes_only_published_site(client):
+def test_admin_domain_activation_waits_for_host_setup(client, monkeypatch, tmp_path):
+    activation_dir = tmp_path / "activation"
+    monkeypatch.setenv("SITEGENIE_DOMAIN_ACTIVATION_DIR", str(activation_dir))
+    monkeypatch.setenv("SITEGENIE_PUBLIC_IPV4", "203.0.113.24")
+    make_client(client)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    assert client.put("/api/client/site", json={"custom_domain": "kopi.example.com"}).status_code == 200
+    assert client.post("/api/client/publish").status_code == 200
+    client.post("/api/logout")
+    login(client, "admin@example.com", "AdminPass123!")
+
+    queued = client.post("/api/admin/clients/1/domain/activate")
+    assert queued.status_code == 202
+    assert queued.json()["state"] == "queued"
+    request = json.loads((activation_dir / "requests" / f"{queued.json()['request_id']}.json").read_text())
+    assert request["domain"] == "kopi.example.com"
+    assert request["slug"] == "kopi"
+    assert client.post("/api/admin/clients/1/domain/activate").json()["request_id"] == request["request_id"]
+    assert client.get("/", headers={"host": "kopi.example.com"}).status_code == 404
+
+    def activate(data, _settings):
+        with sqlite3.connect(tmp_path / "site.db") as con:
+            con.execute("UPDATE sites SET domain_active=1 WHERE id=? AND custom_domain=? AND published=1", (data["site_id"], data["domain"]))
+
+    process_request_file(activation_dir / "requests" / f"{request['request_id']}.json", activation_dir, {},
+                         provision=lambda *_args, **_kwargs: {"state": "ready"}, activate=activate)
+    assert client.get("/", headers={"host": "kopi.example.com"}).status_code == 200
+    result = client.get("/api/admin/clients/1/domain/status")
+    assert result.status_code == 200
+    assert result.json()["state"] == "active"
+    assert client.get("/", headers={"host": "kopi.example.com"}).status_code == 200
+
+
+def test_admin_domain_activation_needs_published_site_and_worker(client, monkeypatch, tmp_path):
+    make_client(client)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    assert client.put("/api/client/site", json={"custom_domain": "kopi.example.com"}).status_code == 200
+    client.post("/api/logout")
+    login(client, "admin@example.com", "AdminPass123!")
+    monkeypatch.setenv("SITEGENIE_DOMAIN_ACTIVATION_DIR", str(tmp_path / "activation"))
+    assert client.post("/api/admin/clients/1/domain/activate").status_code == 409
+    monkeypatch.delenv("SITEGENIE_DOMAIN_ACTIVATION_DIR")
+    assert client.post("/api/admin/clients/1/domain/activate").status_code == 503
+
+
+def test_changed_domain_cannot_finish_old_activation(client, monkeypatch, tmp_path):
+    activation_dir = tmp_path / "activation"
+    monkeypatch.setenv("SITEGENIE_DOMAIN_ACTIVATION_DIR", str(activation_dir))
+    monkeypatch.setenv("SITEGENIE_PUBLIC_IPV4", "203.0.113.24")
+    make_client(client)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    assert client.put("/api/client/site", json={"custom_domain": "old.example.com"}).status_code == 200
+    assert client.post("/api/client/publish").status_code == 200
+    client.post("/api/logout")
+    login(client, "admin@example.com", "AdminPass123!")
+    first = client.post("/api/admin/clients/1/domain/activate")
+    assert first.status_code == 202
+    request = json.loads((activation_dir / "requests" / f"{first.json()['request_id']}.json").read_text())
+    client.post("/api/logout")
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    assert client.put("/api/client/site", json={"custom_domain": "new.example.com"}).status_code == 200
+    assert client.post("/api/client/publish").status_code == 200
+    client.post("/api/logout")
+    login(client, "admin@example.com", "AdminPass123!")
+    def reject_stale(_data, _settings):
+        raise ProvisionError("Published domain changed")
+
+    process_request_file(activation_dir / "requests" / f"{request['request_id']}.json", activation_dir, {},
+                         provision=lambda *_args, **_kwargs: {"state": "ready"}, activate=reject_stale)
+    assert client.get("/api/admin/clients/1/domain/status").json()["state"] == "stale"
+    assert client.get("/", headers={"host": "new.example.com"}).status_code == 404
+
+
+def test_failed_domain_setup_stays_pending_and_can_retry(client, monkeypatch, tmp_path):
+    activation_dir = tmp_path / "activation"
+    monkeypatch.setenv("SITEGENIE_DOMAIN_ACTIVATION_DIR", str(activation_dir))
+    monkeypatch.setenv("SITEGENIE_PUBLIC_IPV4", "203.0.113.24")
+    make_client(client)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    assert client.put("/api/client/site", json={"custom_domain": "kopi.example.com"}).status_code == 200
+    assert client.post("/api/client/publish").status_code == 200
+    client.post("/api/logout")
+    login(client, "admin@example.com", "AdminPass123!")
+    first = client.post("/api/admin/clients/1/domain/activate").json()
+    request = json.loads((activation_dir / "requests" / f"{first['request_id']}.json").read_text())
+    (activation_dir / "status" / "1.json").write_text(json.dumps({**request, "state": "failed", "message": "DNS A record does not match"}))
+    status = client.get("/api/admin/clients/1/domain/status").json()
+    assert status == {"state": "failed", "message": "DNS A record does not match"}
+    assert client.get("/", headers={"host": "kopi.example.com"}).status_code == 404
+    second = client.post("/api/admin/clients/1/domain/activate")
+    assert second.status_code == 202
+    assert second.json()["request_id"] != first["request_id"]
+
+
+def test_simultaneous_admin_clicks_share_one_domain_request(client, monkeypatch, tmp_path):
+    activation_dir = tmp_path / "activation"
+    monkeypatch.setenv("SITEGENIE_DOMAIN_ACTIVATION_DIR", str(activation_dir))
+    monkeypatch.setenv("SITEGENIE_PUBLIC_IPV4", "203.0.113.24")
+    make_client(client)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    assert client.put("/api/client/site", json={"custom_domain": "kopi.example.com"}).status_code == 200
+    assert client.post("/api/client/publish").status_code == 200
+    client.post("/api/logout")
+    login(client, "admin@example.com", "AdminPass123!")
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        responses = list(pool.map(lambda _: client.post("/api/admin/clients/1/domain/activate"), range(6)))
+    assert all(response.status_code == 202 for response in responses)
+    assert len({response.json()["request_id"] for response in responses}) == 1
+    assert len(list((activation_dir / "requests").glob("*.json"))) == 1
+
+
+def test_failed_queue_write_can_be_retried(client, monkeypatch, tmp_path):
+    activation_dir = tmp_path / "activation"
+    monkeypatch.setenv("SITEGENIE_DOMAIN_ACTIVATION_DIR", str(activation_dir))
+    monkeypatch.setenv("SITEGENIE_PUBLIC_IPV4", "203.0.113.24")
+    make_client(client)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    assert client.put("/api/client/site", json={"custom_domain": "kopi.example.com"}).status_code == 200
+    assert client.post("/api/client/publish").status_code == 200
+    client.post("/api/logout")
+    login(client, "admin@example.com", "AdminPass123!")
+
+    original_mkdir = Path.mkdir
+
+    def fail_requests_directory(path, *args, **kwargs):
+        if path == activation_dir / "requests":
+            raise OSError("Disk error")
+        return original_mkdir(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "mkdir", fail_requests_directory)
+        assert client.post("/api/admin/clients/1/domain/activate").status_code == 503
+    assert client.get("/api/admin/clients/1/domain/status").json()["state"] == "not_started"
+    assert client.post("/api/admin/clients/1/domain/activate").json()["state"] == "queued"
+
+
+def complete_domain_activation(client, monkeypatch, tmp_path):
+    activation_dir = tmp_path / "activation"
+    monkeypatch.setenv("SITEGENIE_DOMAIN_ACTIVATION_DIR", str(activation_dir))
+    monkeypatch.setenv("SITEGENIE_PUBLIC_IPV4", "203.0.113.24")
+    queued = client.post("/api/admin/clients/1/domain/activate")
+    assert queued.status_code == 202
+    request_path = activation_dir / "requests" / f"{queued.json()['request_id']}.json"
+
+    def activate(data, _settings):
+        with sqlite3.connect(tmp_path / "site.db") as con:
+            con.execute("UPDATE sites SET domain_active=1 WHERE id=? AND custom_domain=? AND published=1", (data["site_id"], data["domain"]))
+
+    process_request_file(request_path, activation_dir, {}, provision=lambda *_args, **_kwargs: {"state": "ready"}, activate=activate)
+    assert client.get("/api/admin/clients/1/domain/status").json()["state"] == "active"
+
+
+def test_domain_routes_only_published_site(client, monkeypatch, tmp_path):
     make_client(client)
     login(client, "owner@kopi.test", "OwnerPass123!")
     assert client.put("/api/client/site", json={"custom_domain": "kopi.example.com"}).status_code == 200
@@ -745,18 +1143,36 @@ def test_domain_routes_only_published_site(client):
     assert client.get("/", headers={"host": "kopi.example.com"}).status_code == 404
     client.post("/api/logout")
     login(client, "admin@example.com", "AdminPass123!")
-    assert client.post("/api/admin/clients/1/domain/activate").status_code == 200
+    complete_domain_activation(client, monkeypatch, tmp_path)
     assert client.get("/", headers={"host": "kopi.example.com"}).status_code == 200
 
 
-def test_domain_draft_does_not_interrupt_live_domain(client):
+def test_client_updates_same_approved_domain_without_new_admin_action(client, monkeypatch, tmp_path):
+    make_client(client)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    assert client.put("/api/client/site", json={"custom_domain": "kopi.example.com", "description": "First menu"}).status_code == 200
+    assert client.post("/api/client/publish").status_code == 200
+    assert client.get("/s/kopi").status_code == 200
+    assert client.get("/", headers={"host": "kopi.example.com"}).status_code == 404
+    client.post("/api/logout")
+    login(client, "admin@example.com", "AdminPass123!")
+    complete_domain_activation(client, monkeypatch, tmp_path)
+    client.post("/api/logout")
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    assert client.put("/api/client/site", json={"description": "Updated menu"}).status_code == 200
+    assert client.post("/api/client/publish").status_code == 200
+    assert client.get("/api/client/site").json()["domain_active"] is True
+    assert "Updated menu" in client.get("/", headers={"host": "kopi.example.com"}).text
+
+
+def test_domain_draft_does_not_interrupt_live_domain(client, monkeypatch, tmp_path):
     make_client(client)
     login(client, "owner@kopi.test", "OwnerPass123!")
     assert client.put("/api/client/site", json={"custom_domain": "old.example.com"}).status_code == 200
     assert client.post("/api/client/publish").status_code == 200
     client.post("/api/logout")
     login(client, "admin@example.com", "AdminPass123!")
-    assert client.post("/api/admin/clients/1/domain/activate").status_code == 200
+    complete_domain_activation(client, monkeypatch, tmp_path)
     client.post("/api/logout")
     login(client, "owner@kopi.test", "OwnerPass123!")
     assert client.put("/api/client/site", json={"custom_domain": "new.example.com"}).status_code == 200
@@ -875,7 +1291,7 @@ def test_promotion_template_previews_and_publishes_each_layout(client, style):
     assert f'promotion-{style}' in preview.text
     assert "Lunch Special" in preview.text and "Weekend Treat" in preview.text
     if style != "announcement":
-        assert '/static/promotion-layout-sample.jpg' in preview.text
+        assert '/static/food-placeholder.svg' in preview.text
     assert client.put("/api/client/site", json=draft).status_code == 200
     assert client.post("/api/client/publish").status_code == 200
     live = client.get("/s/kopi").text
@@ -984,7 +1400,7 @@ def test_optional_about_section_previews_and_publishes_between_hero_and_menu(cli
     })
     assert preview.status_code == 200
     assert 'about-centered' in preview.text
-    assert 'class="about-image" src="/static/about-layout-sample.jpg"' in preview.text
+    assert 'class="about-image" src="/static/storefront-placeholder.svg"' in preview.text
     assert preview.text.index('id="home"') < preview.text.index('id="about"') < preview.text.index('id="menu"')
     assert 'Family recipes since 1998' in preview.text
     assert 'href="#about"' in preview.text
@@ -1018,8 +1434,9 @@ def test_builder_has_sidebar_stages_and_info_sections(client):
     login(client, "owner@kopi.test", "OwnerPass123!")
     page = client.get("/builder")
     assert page.status_code == 200
-    for stage in ('template', 'info', 'domain', 'publish', 'bookings'):
+    for stage in ('template', 'info', 'publish', 'bookings'):
         assert f'data-stage="{stage}"' in page.text
+    assert 'data-stage="domain"' not in page.text
     assert 'id="panel-locations"' in page.text
     assert 'data-panel="about-style"' in page.text
     assert 'id="panel-about"' in page.text
@@ -1031,7 +1448,7 @@ def test_menu_template_examples_stay_out_of_saved_and_published_site(client):
     preview = client.get("/preview")
     assert preview.status_code == 200
     assert "Menu item 1" in preview.text
-    assert '/static/promotion-layout-sample.jpg' in preview.text
+    assert '/static/food-placeholder.svg' in preview.text
     assert client.get("/api/client/site").json()["menu"] == []
     assert client.post("/api/client/publish").status_code == 200
     published = client.get("/s/kopi")
@@ -1229,6 +1646,102 @@ def test_live_preview_renders_unsaved_content_without_persisting(client):
     assert client.get("/api/client/site").json()["description"] == ""
 
 
+def test_template_preview_keeps_design_but_uses_example_content(client):
+    make_client(client)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    draft = {
+        "theme": "bold",
+        "business_name": "Kopi House",
+        "description": "Our secret family recipe",
+        "menu": [{"name": "Nasi Lemak Special", "description": "Family recipe", "price": "RM 12", "category": "Mains"}],
+        "locations": [{"name": "Bukit Bintang", "address": "123 Example Road", "hours": "9 to 6"}],
+    }
+    example = client.post("/api/client/preview?mode=template", json=draft)
+    assert example.status_code == 200, example.text
+    assert "theme-bold" in example.text
+    assert "Example Restaurant" in example.text
+    assert "Template example - This is not the published website." in example.text
+    for private_text in ("Kopi House", "Our secret family recipe", "Nasi Lemak Special", "Bukit Bintang"):
+        assert private_text not in example.text
+
+    live_draft = client.post("/api/client/preview", json=draft)
+    assert live_draft.status_code == 200, live_draft.text
+    assert "Kopi House" in live_draft.text
+    assert "Nasi Lemak Special" in live_draft.text
+    assert "Website preview - This is not the published website." in live_draft.text
+
+
+def test_new_client_starts_with_optional_sections_off_and_can_save_progress(client):
+    make_client(client, ready=False)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    progress = client.get("/api/client/site").json()["template_progress"]
+    assert {key for key, chosen in progress.items() if chosen} == {"about", "promotion", "booking", "career"}
+    progress["header"] = True
+    saved = client.put("/api/client/site", json={"template_progress": progress})
+    assert saved.status_code == 200, saved.text
+    assert client.get("/api/client/site").json()["template_progress"] == progress
+    assert client.put("/api/client/site", json={"template_progress": {"header": True}}).status_code == 400
+    progress["booking"] = False
+    assert client.put("/api/client/site", json={"booking_enabled": True, "template_progress": progress}).status_code == 200
+    assert client.get("/api/client/site").json()["template_progress"]["booking"] is False
+    assert client.put("/api/client/site", json={"booking_enabled": False, "template_progress": progress}).status_code == 200
+    assert client.get("/api/client/site").json()["template_progress"]["booking"] is True
+
+
+def test_legacy_client_keeps_existing_template_choices(tmp_path, monkeypatch):
+    monkeypatch.setenv("ADMIN_EMAIL", "admin@example.com")
+    monkeypatch.setenv("ADMIN_PASSWORD", "AdminPass123!")
+    db_path = tmp_path / "legacy.db"
+    with TestClient(create_app(db_path, tmp_path / "uploads")) as legacy:
+        make_client(legacy)
+        with sqlite3.connect(db_path) as con:
+            content = json.loads(con.execute("SELECT content FROM sites WHERE slug='kopi'").fetchone()[0])
+            content.pop("template_progress", None)
+            con.execute("UPDATE sites SET content=? WHERE slug='kopi'", (json.dumps(content),))
+        login(legacy, "owner@kopi.test", "OwnerPass123!")
+        progress = legacy.get("/api/client/site").json()["template_progress"]
+        assert all(progress.values())
+        assert legacy.put("/api/client/site", json={"description": "Still editable"}).status_code == 200
+        assert all(legacy.get("/api/client/site").json()["template_progress"].values())
+
+
+def test_new_template_preview_starts_with_guided_canvas(client):
+    make_client(client, ready=False)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    progress = client.get("/api/client/site").json()["template_progress"]
+    initial = client.post("/api/client/preview?mode=template", json={"template_progress": progress})
+    assert initial.status_code == 200, initial.text
+    assert "template-next-step" not in initial.text
+    assert 'class="ghost-nav"' in initial.text
+    assert 'class="ghost-page"' in initial.text
+    assert ".restaurant-nav{display:none!important}" in initial.text
+    progress["header"] = True
+    header = client.post("/api/client/preview?mode=template", json={"template_progress": progress, "header_style": "center"})
+    assert header.status_code == 200, header.text
+    assert ".restaurant-nav{display:none!important}" not in header.text
+    assert "header-center" in header.text
+    assert 'class="ghost-nav"' not in header.text
+    assert ">Menu</a>" in header.text and ">Locations</a>" in header.text
+    assert 'class="ghost-page"' in header.text
+    progress["hero"] = True
+    main = client.post("/api/client/preview?mode=template", json={"template_progress": progress, "header_style": "center"})
+    assert '#home{display:none!important}' not in main.text
+    assert '#menu{display:none!important}' in main.text
+    assert 'class="ghost-page"' not in main.text
+
+
+def test_full_photo_template_preview_uses_matching_simple_illustration(client):
+    make_client(client, ready=False)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    progress = client.get("/api/client/site").json()["template_progress"]
+    progress["hero"] = True
+    preview = client.post("/api/client/preview?mode=template", json={"template_progress": progress, "hero_layout": "full"})
+    assert preview.status_code == 200
+    assert 'class="restaurant-hero hero-full hero-size-wide"' in preview.text
+    assert "--hero-photo:url('/static/food-placeholder.svg')" in preview.text
+    assert ".restaurant-hero.hero-type{background:#f1f1ef!important" in preview.text
+
+
 def test_navigation_mode_saves_and_separate_pages_render(client):
     make_client(client)
     login(client, "owner@kopi.test", "OwnerPass123!")
@@ -1252,15 +1765,15 @@ def test_navigation_mode_saves_and_separate_pages_render(client):
 def test_location_layouts_preview_save_and_publish(client):
     make_client(client)
     login(client, "owner@kopi.test", "OwnerPass123!")
-    assert client.get("/api/client/site").json()["location_style"] == "cards"
+    assert client.get("/api/client/site").json()["location_style"] == "map"
     for style in ("cards", "list", "map"):
         preview = client.post("/api/client/preview", json={"location_style": style})
         assert preview.status_code == 200
         assert f'location-layout-{style}' in preview.text
         assert "Sample branch" in preview.text
         if style == "cards":
-            assert '/static/locations-layout-sample.jpg' in preview.text
-    assert client.get("/api/client/site").json()["location_style"] == "cards"
+            assert '/static/storefront-placeholder.svg' in preview.text
+    assert client.get("/api/client/site").json()["location_style"] == "map"
     assert client.put("/api/client/site", json={"location_style": "map", "locations": [
         {"name": "Main Branch", "address": "12 Jalan Example, Kuala Lumpur", "hours": "Daily 9-9"},
     ]}).status_code == 200
@@ -1384,16 +1897,34 @@ def test_theme_and_hero_layouts_preview_save_and_publish(client):
             assert preview.status_code == 200
             assert f'theme-{theme}' in preview.text
             assert f'hero-{hero}' in preview.text
-            assert "/static/hero-sample.png" in preview.text
+            assert "/static/food-placeholder.svg" in preview.text
     assert client.put("/api/client/site", json={"theme": "modern", "hero_layout": "split"}).status_code == 200
     assert client.get("/api/client/site").json()["theme"] == "modern"
     client.post("/api/client/publish")
     published = client.get("/s/kopi")
     assert 'theme-modern' in published.text
     assert 'hero-split' in published.text
-    assert "/static/hero-sample.png" not in published.text
+    assert "/static/food-placeholder.svg" not in published.text
     assert client.put("/api/client/site", json={"theme": "unknown"}).status_code == 400
     assert client.put("/api/client/site", json={"hero_layout": "unknown"}).status_code == 400
+
+
+def test_new_customer_preview_uses_simple_graphics_and_one_illustrated_location(client):
+    make_client(client)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    site = client.get("/api/client/site").json()
+    assert (site["hero_layout"], site["menu_style"], site["grid_columns"], site["location_style"], site["footer_style"]) == (
+        "type", "list", 1, "map", "simple"
+    )
+    preview = client.get("/preview")
+    assert preview.status_code == 200
+    assert '/static/food-placeholder.svg' in preview.text
+    assert '/static/map-placeholder.svg' in preview.text
+    assert 'Sample branch · Central' in preview.text
+    assert 'Sample branch · North' not in preview.text
+    assert 'maps.google.com/maps' not in preview.text
+    assert '/static/hero-sample.png' not in preview.text
+    assert '/static/promotion-layout-sample.jpg' not in preview.text
 
 
 def test_existing_hero_image_keeps_photo_layout(client, tmp_path):
@@ -1412,7 +1943,7 @@ def test_existing_hero_image_keeps_photo_layout(client, tmp_path):
 def test_admin_assigns_template_to_new_client(client):
     assert login(client, "admin@example.com", "AdminPass123!").status_code == 200
     templates = client.get("/api/admin/templates").json()
-    assert [t["key"] for t in templates] == ["fnb"] and templates[0]["name"] == "F&B Website"
+    assert [t["key"] for t in templates] == ["fnb", "products", "services"] and templates[0]["name"] == "F&B Website"
     r = client.post("/api/admin/clients", json={"name": "Cafe", "slug": "cafe", "email": "o@cafe.test", "password": "OwnerPass123!", "template": "fnb"})
     assert r.status_code == 201 and r.json()["template"] == "fnb"
     assert client.post("/api/admin/clients", json={"name": "Bad", "slug": "bad", "email": "b@x.test", "password": "OwnerPass123!", "template": "nope"}).status_code == 400
@@ -1421,3 +1952,183 @@ def test_admin_assigns_template_to_new_client(client):
     client.post("/api/logout")
     assert login(client, "o@cafe.test", "OwnerPass123!").status_code == 200
     assert client.get("/builder").status_code == 200
+
+
+def test_template_unlocks_info_once_and_publish_needs_info(client):
+    make_client(client, ready=False)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    site = client.get("/api/client/site").json()
+    assert site["template_complete"] is False and site["info_saved"] is False
+    assert client.post("/api/client/publish").status_code == 400
+    progress = {step: True for step in site["template_progress"]}
+    saved = client.put("/api/client/site", json={"template_progress": progress, "info_saved": True})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["template_complete"] is True
+    assert saved.json()["info_saved"] is True
+    assert client.post("/api/client/publish").status_code == 200
+
+
+def test_publish_blocked_until_info_saved_and_flags_never_revert(client):
+    make_client(client, ready=False)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    progress = {step: True for step in client.get("/api/client/site").json()["template_progress"]}
+    done = client.put("/api/client/site", json={"template_progress": progress})
+    assert done.json()["template_complete"] is True and done.json()["info_saved"] is False
+    blocked = client.post("/api/client/publish")
+    assert blocked.status_code == 400 and "website info" in blocked.json()["detail"]
+    assert client.put("/api/client/site", json={"info_saved": True}).json()["info_saved"] is True
+    assert client.post("/api/client/publish").status_code == 200
+    progress["menu"] = False
+    again = client.put("/api/client/site", json={"template_progress": progress}).json()
+    assert again["template_complete"] is True and again["info_saved"] is True
+    assert client.post("/api/client/publish").status_code == 200
+
+
+def test_info_saved_is_ignored_before_template_is_complete(client):
+    make_client(client, ready=False)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    result = client.put("/api/client/site", json={"info_saved": True}).json()
+    assert result["template_complete"] is False and result["info_saved"] is False
+
+
+def test_hero_size_defaults_by_layout_and_is_a_saved_choice(client):
+    make_client(client)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    assert client.get("/api/client/site").json()["hero_size"] == ""
+    def preview(layout, size):
+        response = client.post("/api/client/preview", json={"hero_layout": layout, "hero_size": size})
+        assert response.status_code == 200
+        return response.text
+    assert "hero-size-wide" in preview("full", "") and "hero-size-card" not in preview("full", "")
+    assert "hero-size-card" in preview("split", "") and "hero-size-card" in preview("type", "")
+    assert "hero-size-card" in preview("full", "card") and "hero-size-wide" in preview("split", "wide") and "hero-size-wide" in preview("type", "wide")
+    assert client.put("/api/client/site", json={"hero_layout": "split", "hero_size": "wide"}).status_code == 200
+    assert client.get("/api/client/site").json()["hero_size"] == "wide"
+    assert client.put("/api/client/site", json={"hero_size": "huge"}).status_code == 400
+    assert client.post("/api/client/preview", json={"hero_size": "huge"}).status_code == 400
+
+
+def wait_for_publish(client, states=("live", "failed", "offline"), timeout=10):
+    import time
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        status = client.get("/api/client/publish-status").json()
+        if status["state"] in states:
+            return status
+        time.sleep(0.05)
+    raise AssertionError(f"publish did not finish: {status}")
+
+
+def test_publish_runs_in_the_background_and_ends_live(client, tmp_path):
+    make_client(client)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    assert client.get("/api/client/publish-status").json()["state"] == "idle"
+    assert client.put("/api/client/site", json={"business_name": "Published Name"}).status_code == 200
+    published = client.post("/api/client/publish")
+    assert published.status_code == 200
+    assert published.json()["publish"]["state"] in ("building", "uploading", "live")
+    status = wait_for_publish(client)
+    assert status["state"] == "live" and status["live_at"] and status["host"] == "SiteGenie" and status["uploads"] is False
+    releases = [path for path in (tmp_path / "releases" / "1").iterdir() if path.is_dir()]
+    assert len(releases) == 1
+    assert "Published Name" in (releases[0] / "index.html").read_text(encoding="utf-8")
+    assert (releases[0] / "static" / "style.css").is_file()
+    assert not (releases[0] / "static" / "builder.js").exists()
+
+
+def test_release_keeps_only_last_three_and_ignores_unpublished_edits(client, tmp_path):
+    make_client(client)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    for _ in range(4):
+        assert client.post("/api/client/publish").status_code == 200
+        wait_for_publish(client)
+    assert client.put("/api/client/site", json={"business_name": "Unpublished Draft Name"}).status_code == 200
+    folders = [path for path in (tmp_path / "releases" / "1").iterdir() if path.is_dir()]
+    assert len(folders) == 3 and not any(path.name.startswith(".") for path in folders)
+    assert "Unpublished Draft Name" not in (sorted(folders)[-1] / "index.html").read_text(encoding="utf-8")
+
+
+def test_failed_build_reports_failure_but_keeps_the_site_published(client, monkeypatch):
+    import app as app_module
+    make_client(client)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    def broken(*args, **kwargs):
+        raise OSError("disk full")
+    monkeypatch.setattr(app_module, "export_site", broken)
+    assert client.post("/api/client/publish").status_code == 200
+    status = wait_for_publish(client)
+    assert status["state"] == "failed" and status["error"] == "disk full" and status["step"] == "preparing"
+    assert client.get("/api/client/site").json()["published"] is True
+
+
+def test_hosting_provider_can_be_swapped_and_receives_each_release(client, tmp_path):
+    from hosting import FolderHosting
+    client.app.state.hosting = FolderHosting(tmp_path / "webroot")
+    make_client(client)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    assert client.put("/api/client/site", json={"business_name": "First Version"}).status_code == 200
+    client.post("/api/client/publish")
+    status = wait_for_publish(client)
+    assert status["state"] == "live" and status["host"] == "Web folder" and status["uploads"] is True
+    assert "First Version" in (tmp_path / "webroot" / "kopi" / "index.html").read_text(encoding="utf-8")
+    assert client.put("/api/client/site", json={"business_name": "Second Version"}).status_code == 200
+    client.post("/api/client/publish")
+    wait_for_publish(client)
+    assert "Second Version" in (tmp_path / "webroot" / "kopi" / "index.html").read_text(encoding="utf-8")
+    assert not [path for path in (tmp_path / "webroot").iterdir() if path.name.startswith(".")]
+
+
+def test_failed_upload_keeps_the_previous_live_version(client, tmp_path):
+    from hosting import DeployResult, FolderHosting
+    class Flaky(FolderHosting):
+        fail = False
+        def deploy(self, site_key, release_dir):
+            return DeployResult(False, "connection lost") if self.fail else super().deploy(site_key, release_dir)
+    provider = Flaky(tmp_path / "webroot")
+    client.app.state.hosting = provider
+    make_client(client)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    assert client.put("/api/client/site", json={"business_name": "Stable Version"}).status_code == 200
+    client.post("/api/client/publish")
+    wait_for_publish(client)
+    provider.fail = True
+    assert client.put("/api/client/site", json={"business_name": "Broken Update"}).status_code == 200
+    client.post("/api/client/publish")
+    status = wait_for_publish(client)
+    assert status["state"] == "failed" and status["step"] == "sending" and status["error"] == "connection lost"
+    assert "Stable Version" in (tmp_path / "webroot" / "kopi" / "index.html").read_text(encoding="utf-8")
+
+
+def test_unpublish_takes_hosted_copy_offline_and_removes_releases(client, tmp_path):
+    from hosting import FolderHosting
+    client.app.state.hosting = FolderHosting(tmp_path / "webroot")
+    make_client(client)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    client.post("/api/client/publish")
+    wait_for_publish(client)
+    response = client.post("/api/client/unpublish")
+    assert response.status_code == 200 and response.json()["publish"]["state"] == "offline"
+    assert "temporarily unavailable" in (tmp_path / "webroot" / "kopi" / "index.html").read_text(encoding="utf-8")
+    assert not (tmp_path / "releases" / "1" / "index.html").exists()
+    assert not [path for path in (tmp_path / "releases" / "1").glob("*") if path.is_dir()]
+
+
+def test_admin_downloads_generated_website_files(client):
+    import io
+    import zipfile
+    created = make_client(client)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    client.post("/api/client/publish")
+    wait_for_publish(client)
+    client.post("/api/logout")
+    assert client.get(f"/api/admin/clients/{created['id']}/export.zip").status_code in (401, 403)
+    login(client, "admin@example.com", "AdminPass123!")
+    row = next(item for item in client.get("/api/admin/clients").json() if item["id"] == created["id"])
+    assert row["release_built_at"]
+    response = client.get(f"/api/admin/clients/{created['id']}/export.zip")
+    assert response.status_code == 200 and response.headers["content-type"] == "application/zip"
+    assert 'filename="kopi-website.zip"' in response.headers["content-disposition"]
+    with zipfile.ZipFile(io.BytesIO(response.content)) as bundle:
+        assert "index.html" in bundle.namelist() and "static/site.js" in bundle.namelist()
+        assert "static/builder.js" not in bundle.namelist()
+    assert client.get("/api/admin/clients/9999/export.zip").status_code == 404

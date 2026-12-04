@@ -1,0 +1,17 @@
+[Unit]
+Description=Provision pending SiteGenie customer domains
+After=network-online.target nginx.service sitegenie-staging.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/opt/sitegenie-staging/current
+EnvironmentFile=/etc/sitegenie-staging.env
+ExecStart=/opt/sitegenie-staging/venv/bin/python /opt/sitegenie-staging/current/scripts/provision_custom_domains.py
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+UMask=0077
+TimeoutStartSec=10min

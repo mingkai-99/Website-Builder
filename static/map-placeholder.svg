@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 360" role="img" aria-labelledby="title">
+  <title id="title">Illustrated map placeholder, not a real location</title>
+  <rect width="600" height="360" rx="18" fill="#e8ede5"/>
+  <path d="M-25 275L625 67M-20 78l638 218M180-20l-9 400M437-20l-48 400" stroke="#fffaf3" stroke-width="26"/>
+  <path d="M-25 275L625 67M-20 78l638 218M180-20l-9 400M437-20l-48 400" stroke="#d7d4c8" stroke-width="2"/>
+  <path d="M300 119c-29 0-52 23-52 52 0 42 52 91 52 91s52-49 52-91c0-29-23-52-52-52z" fill="#965b39"/>
+  <circle cx="300" cy="171" r="17" fill="#fffaf3"/>
+</svg>

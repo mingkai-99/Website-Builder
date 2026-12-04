@@ -1,5 +1,58 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Admin · Tablefront</title><link rel="stylesheet" href="/static/style.css"></head><body>
-<header class="topbar"><a class="wordmark" href="/admin"><span class="brand-mark small">T</span>Tablefront <span class="pill">Admin</span></a><button id="logout" class="text-button">Sign out</button></header>
-<main class="app-shell"><div class="page-heading"><div><p class="eyebrow">SUPER ADMIN</p><h1>Restaurants</h1><p class="muted">Create client accounts and monitor their sites. Activate a requested domain only after checking DNS and TLS.</p></div></div>
-<div class="admin-grid"><section class="panel"><h2>Add a restaurant</h2><p class="muted">Set an initial login for the restaurant owner.</p><form id="create-form"><label>Restaurant name<input name="name" required placeholder="Kopi & Co"></label><label>Site address<input name="slug" required pattern="[a-z0-9-]+" placeholder="kopi-and-co"><small>Preview: /s/<span id="slug-preview">your-name</span></small></label><label>Template<select name="template" id="template-select" required></select><small id="template-desc"></small></label><label>Plan<select name="plan" required><option value="basic">Basic</option><option value="premium">Premium</option></select><small>Basic includes preset themes, Header, Main, About, Menu, Locations, and Footer. Premium includes all features.</small></label><label>Owner email<input name="email" type="email" required placeholder="owner@example.com"></label><label>Initial password<input name="password" type="password" minlength="10" required></label><button class="primary" type="submit">Create restaurant</button><p id="form-message" role="alert"></p></form></section>
-<section class="panel"><div class="section-head"><h2>Client list</h2><span id="count" class="pill"></span></div><div class="client-filters"><input id="client-search" type="search" placeholder="Search name, email, address or domain"><select id="client-status"><option value="">All status</option><option value="live">Live</option><option value="draft">Draft</option><option value="pending">Domain pending</option></select></div><div class="table-wrap"><table class="client-table"><thead><tr><th>Restaurant</th><th>Owner</th><th>Template</th><th>Plan</th><th>Status</th><th>Domain</th><th></th></tr></thead><tbody id="clients"></tbody></table></div></section></div></main><script src="/static/admin.js?v=20261130-1"></script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Admin · SiteGenie</title>
+  <link rel="stylesheet" href="/static/style.css?v=20261204-1">
+</head>
+<body>
+  <header class="topbar"><a class="wordmark" href="/admin"><span class="brand-mark small">S</span>SiteGenie <span class="pill">Admin</span></a><button id="logout" class="text-button">Sign out</button></header>
+  <main class="app-shell admin-shell">
+    <div class="admin-layout">
+      <aside class="builder-sidebar admin-sidebar" aria-label="Admin navigation">
+        <h2>Admin portal</h2>
+        <nav><a class="active" href="/admin" aria-current="page"><span>1</span> Clients</a></nav>
+        <p class="admin-sidebar-note">Add, edit and activate client sites from the client list.</p>
+      </aside>
+      <div class="admin-main">
+        <div class="page-heading"><div><p class="eyebrow">SUPER ADMIN</p><h1>Clients</h1><p class="muted">Review each public SiteGenie link, then approve and activate its custom domain after DNS is ready.</p></div></div>
+        <section id="admin-clients" class="panel">
+          <div class="section-head"><h2>Client list</h2><div class="client-list-actions"><span id="count" class="pill"></span><button id="add-client-button" class="primary" type="button">Add client</button></div></div>
+          <div id="admin-register" class="client-editor" hidden>
+            <div class="section-head"><div><h3>Add a client</h3><p class="muted">Choose the industry template, plan and hosting trial, then set an initial owner login.</p></div><button class="text-button close-client-editor" type="button">Cancel</button></div>
+            <form id="create-form">
+              <label>Business name<input name="name" required placeholder="Your business"></label>
+              <label>Site address<input name="slug" required pattern="[a-z0-9-]+" placeholder="kopi-and-co"><small>Preview: /s/<span id="slug-preview">your-name</span></small></label>
+              <label>Template<select name="template" id="template-select" required></select><small id="template-desc"></small></label>
+              <label>Plan<select name="plan" required><option value="basic">Basic</option><option value="premium">Premium</option></select><small>Basic includes preset themes and core pages. Premium includes promotions, booking or appointments, careers and custom domains.</small></label>
+              <label>Hosting provider<select name="hosting_provider" required><option value="cloudflare">Cloudflare</option><option value="hostinger">Hostinger</option></select><small>Choose one host for this client. External publishing needs account configuration before the site can go live there.</small></label>
+              <label>Owner email<input name="email" type="email" required placeholder="owner@example.com"></label>
+              <label>Initial password<input name="password" type="password" minlength="10" required></label>
+              <button class="primary" type="submit">Create client</button><p id="form-message" role="alert"></p>
+            </form>
+          </div>
+          <div id="admin-edit" class="client-editor" hidden>
+            <div class="section-head"><div><h3>Edit <span id="edit-client-name"></span></h3><p class="muted">Leave the new password empty to keep the current password.</p></div><button class="text-button close-client-editor" type="button">Cancel</button></div>
+            <form id="edit-client-form">
+              <label>Business name<input name="name" required minlength="2" maxlength="100"></label>
+              <label>Owner email<input name="email" type="email" required></label>
+              <label>New password (optional)<input name="password" type="password" minlength="10" autocomplete="new-password" placeholder="Leave blank to keep current password"></label>
+              <div class="edit-client-details">
+                <div><strong>Site address</strong><output id="edit-client-slug"></output></div>
+                <div><strong>Template</strong><output id="edit-client-template"></output></div>
+                <div><strong>Plan</strong><output id="edit-client-plan"></output></div>
+                <div><strong>Hosting provider</strong><output id="edit-client-hosting"></output></div>
+              </div>
+              <button class="primary" type="submit">Save client information</button><p id="edit-client-message" role="alert"></p>
+            </form>
+          </div>
+          <div class="client-filters"><input id="client-search" type="search" placeholder="Search name, email, address or domain"><select id="client-status"><option value="">All status</option><option value="live">Published</option><option value="draft">Draft</option><option value="pending">Domain pending</option></select></div>
+          <div class="table-wrap"><table class="client-table"><thead><tr><th>Business</th><th>Owner</th><th>Template</th><th>Plan</th><th>Host</th><th>Status</th><th>Domain</th><th>Actions</th></tr></thead><tbody id="clients"></tbody></table></div>
+        </section>
+      </div>
+    </div>
+  </main>
+  <script src="/static/admin.js?v=20261204-2"></script>
+</body>
+</html>

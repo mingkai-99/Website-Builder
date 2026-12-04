@@ -1,0 +1,22 @@
+[Unit]
+Description=SiteGenie staging
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sitegenie-staging
+Group=sitegenie-staging
+WorkingDirectory=/opt/sitegenie-staging/current
+EnvironmentFile=/etc/sitegenie-staging.env
+ExecStart=/opt/sitegenie-staging/venv/bin/python -m uvicorn asgi:app --host 127.0.0.1 --port 8001 --proxy-headers --forwarded-allow-ips=127.0.0.1
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/sitegenie-staging
+
+[Install]
+WantedBy=multi-user.target

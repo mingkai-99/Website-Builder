@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch for SiteGenie customer domain requests
+
+[Path]
+PathChanged=/var/lib/sitegenie-staging/domain-activation/requests
+Unit=sitegenie-domain-provision.service
+
+[Install]
+WantedBy=multi-user.target

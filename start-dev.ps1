@@ -6,7 +6,7 @@ if ($Web) {
     $node = Get-Command node -ErrorAction SilentlyContinue
     if (-not $node) { throw 'Node.js is required for the local web server.' }
     & $node.Source (Join-Path $PSScriptRoot 'web\dev-server.mjs')
-    if ($LASTEXITCODE -ne 0) { throw "Tablefront web exited with code $LASTEXITCODE." }
+    if ($LASTEXITCODE -ne 0) { throw "SiteGenie web exited with code $LASTEXITCODE." }
     return
 }
 
@@ -19,11 +19,18 @@ if ($Backend) {
     $dataDir = Join-Path $projectDir 'data'
     $venvPython = Join-Path $projectDir '.venv\Scripts\python.exe'
     $env:TABLEFRONT_DEMO_ACCOUNTS = '1'
+    if (-not $env:SITEGENIE_PUBLIC_IPV4) {
+        $stagingEnvExample = Join-Path $projectDir 'deploy\staging\sitegenie-staging.env.example'
+        if (Test-Path -LiteralPath $stagingEnvExample) {
+            $dnsLine = Get-Content -LiteralPath $stagingEnvExample | Where-Object { $_ -match '^SITEGENIE_PUBLIC_IPV4=' } | Select-Object -First 1
+            if ($dnsLine) { $env:SITEGENIE_PUBLIC_IPV4 = ($dnsLine -split '=', 2)[1].Trim() }
+        }
+    }
 
-    function Test-Tablefront {
+    function Test-SiteGenie {
         try {
             $info = Invoke-RestMethod -Uri $healthUrl -TimeoutSec 2
-            return $info.info.title -eq 'F&B Site Platform'
+            return $info.info.title -eq 'SiteGenie'
         }
         catch {
             return $false
@@ -45,8 +52,8 @@ if ($Backend) {
     }
 
     if (Test-PortInUse) {
-        if (-not (Test-Tablefront)) {
-            throw "Port $Port is in use by another application. Tablefront stays on port $Port; stop that application first."
+        if (-not (Test-SiteGenie)) {
+            throw "Port $Port is in use by another application. SiteGenie stays on port $Port; stop that application first."
         }
 
         $listeners = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction Stop |
@@ -62,7 +69,7 @@ if ($Backend) {
             if (-not $server -or $server.CommandLine -notmatch 'uvicorn\s+asgi:app' -or
                 $server.CommandLine -notmatch "--port\s+$Port(?:\s|$)" -or
                 (-not $serverIsProject -and -not $parentIsProject)) {
-                throw "Port $Port is running Tablefront from an unrecognized process. Stop it manually before restarting."
+                throw "Port $Port is running SiteGenie from an unrecognized process. Stop it manually before restarting."
             }
             $stopIds += $server.ProcessId
             $reloadChildren = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($server.ProcessId)" |
@@ -70,7 +77,7 @@ if ($Backend) {
             $stopIds += @($reloadChildren | ForEach-Object { $_.ProcessId })
             if ($parentIsProject) { $stopIds += $parent.ProcessId }
         }
-        Write-Host "Restarting Tablefront on port $Port to load the latest changes..."
+        Write-Host "Restarting SiteGenie on port $Port to load the latest changes..."
         foreach ($processId in ($stopIds | Select-Object -Unique)) {
             Stop-Process -Id $processId -Force -ErrorAction SilentlyContinue
         }
@@ -79,7 +86,7 @@ if ($Backend) {
             if (-not (Test-PortInUse)) { $released = $true; break }
             Start-Sleep -Milliseconds 200
         }
-        if (-not $released) { throw "Port $Port did not become available after stopping Tablefront." }
+        if (-not $released) { throw "Port $Port did not become available after stopping SiteGenie." }
     }
 
     if (-not (Test-Path $venvPython)) {
@@ -109,16 +116,16 @@ if ($Backend) {
     $oldPidFile = Join-Path $dataDir "server-$Port.pid"
     if (Test-Path -LiteralPath $oldPidFile) { Remove-Item -LiteralPath $oldPidFile }
 
-    Write-Host 'Starting Tablefront in this window...'
-    Write-Host "Tablefront will be available at $loginUrl"
-    Write-Host 'Keep this window open. Press Ctrl+C to stop Tablefront.'
+    Write-Host 'Starting SiteGenie in this window...'
+    Write-Host "SiteGenie will be available at $loginUrl"
+    Write-Host 'Keep this window open. Press Ctrl+C to stop SiteGenie.'
     if (-not $NoBrowser) {
         Start-Job -ScriptBlock {
             param($url, $health)
             for ($attempt = 0; $attempt -lt 40; $attempt++) {
                 try {
                     $info = Invoke-RestMethod -Uri $health -TimeoutSec 2
-                    if ($info.info.title -eq 'F&B Site Platform') {
+                    if ($info.info.title -eq 'SiteGenie') {
                         Start-Process $url
                         return
                     }
@@ -129,7 +136,7 @@ if ($Backend) {
         } -ArgumentList $loginUrl, $healthUrl | Out-Null
     }
     & $venvPython -m uvicorn asgi:app --host 127.0.0.1 --port $Port --reload
-    if ($LASTEXITCODE -ne 0) { throw "Tablefront exited with code $LASTEXITCODE." }
+    if ($LASTEXITCODE -ne 0) { throw "SiteGenie exited with code $LASTEXITCODE." }
     return
 }
 
@@ -141,7 +148,7 @@ $webHealthUrl = 'http://127.0.0.1:5174/__dev/health'
 $webUrl = 'http://127.0.0.1:5174/login'
 
 function Test-Backend {
-    try { (Invoke-RestMethod -Uri $backendUrl -TimeoutSec 2).info.title -eq 'F&B Site Platform' }
+    try { (Invoke-RestMethod -Uri $backendUrl -TimeoutSec 2).info.title -eq 'SiteGenie' }
     catch { $false }
 }
 function Test-Web {
@@ -153,14 +160,14 @@ function Test-Listening([int]$Port) {
 }
 
 if (-not (Test-Backend)) {
-    if (Test-Listening 8000) { throw 'Port 8000 belongs to another application. Stop it before starting Tablefront.' }
+    if (Test-Listening 8000) { throw 'Port 8000 belongs to another application. Stop it before starting SiteGenie.' }
     $backendScript = Join-Path $projectDir 'start-dev.ps1'
     Start-Process powershell.exe -ArgumentList "-NoExit -NoProfile -ExecutionPolicy Bypass -File `"$backendScript`" -Backend -NoBrowser" -WorkingDirectory $projectDir -WindowStyle Normal | Out-Null
     Write-Host 'Backend starting on http://127.0.0.1:8000'
 } else { Write-Host 'Backend already running on port 8000.' }
 
 if (-not (Test-Web)) {
-    if (Test-Listening 5174) { throw 'Port 5174 belongs to another application. Stop it before starting Tablefront web.' }
+    if (Test-Listening 5174) { throw 'Port 5174 belongs to another application. Stop it before starting SiteGenie web.' }
     $webScript = Join-Path $projectDir 'start-dev.ps1'
     Start-Process powershell.exe -ArgumentList "-NoExit -NoProfile -ExecutionPolicy Bypass -File `"$webScript`" -Web" -WorkingDirectory $projectDir -WindowStyle Normal | Out-Null
     Write-Host 'Web starting on http://127.0.0.1:5174'
@@ -170,6 +177,6 @@ for ($attempt = 0; $attempt -lt 120; $attempt++) {
     if ((Test-Backend) -and (Test-Web)) { break }
     Start-Sleep -Milliseconds 500
 }
-if (-not (Test-Backend) -or -not (Test-Web)) { throw 'Tablefront did not start. Check the backend and web windows for errors.' }
-Write-Host "Tablefront is ready at $webUrl"
+if (-not (Test-Backend) -or -not (Test-Web)) { throw 'SiteGenie did not start. Check the backend and web windows for errors.' }
+Write-Host "SiteGenie is ready at $webUrl"
 if (-not $NoBrowser) { Start-Process $webUrl | Out-Null }

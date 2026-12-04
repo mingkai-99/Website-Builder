@@ -1,0 +1,10 @@
+[Unit]
+Description=Retry pending SiteGenie customer domain requests
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+Unit=sitegenie-domain-provision.service
+
+[Install]
+WantedBy=timers.target

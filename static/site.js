@@ -1,12 +1,24 @@
+function updateStaticPromotions(today){
+  if(!today){const now=new Date();today=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;}
+  const offers=[...document.querySelectorAll('.promotion-offer[data-starts-on]')];
+  let visible=0;
+  for(const offer of offers){
+    const active=(!offer.dataset.startsOn||offer.dataset.startsOn<=today)&&(!offer.dataset.endsOn||today<=offer.dataset.endsOn);
+    offer.hidden=!active;offer.style.display=active?'':'none';
+    if(active)visible++;
+  }
+  const empty=document.getElementById('promotion-empty');
+  if(empty)empty.hidden=visible>0;
+}
+if(window.IS_STATIC_EXPORT)updateStaticPromotions();
 const menu=document.getElementById('public-menu');
 const locationMap=document.querySelector('.location-map-panel iframe');
-if(locationMap){
-  const directions=document.querySelector('.location-directions');
+const directions=document.querySelector('.location-directions');
+if(locationMap||directions){
   document.querySelectorAll('.location-select').forEach(button=>button.addEventListener('click',()=>{
     document.querySelectorAll('.location-select').forEach(item=>item.classList.toggle('active',item===button));
-    locationMap.src=button.dataset.mapUrl;
-    locationMap.title='Map of '+button.querySelector('strong').textContent;
-    directions.href=button.dataset.directionsUrl;
+    if(locationMap){locationMap.src=button.dataset.mapUrl;locationMap.title='Map of '+button.querySelector('strong').textContent;}
+    if(directions)directions.href=button.dataset.directionsUrl;
   }));
 }
 if(window.IS_PREVIEW&&window.NAVIGATION_MODE==='pages'){
@@ -70,13 +82,30 @@ if(cornerBook){
 }
 if(uploadedBook&&!cornerBook){
   const pages=[...uploadedBook.querySelectorAll('[data-page-src]')].map(node=>node.dataset.pageSrc);
+  const hasCover=uploadedBook.dataset.hasCover==='true';
+  const offset=hasCover?1:0,minSpread=hasCover?-1:0,total=pages.length-offset;
+  const spreadBox=uploadedBook.querySelector('.book-spread');
   const left=uploadedBook.querySelector('.book-left img'),right=uploadedBook.querySelector('.book-right img');
   const turn=uploadedBook.querySelector('.book-turn'),front=turn.querySelector('.book-turn-front'),back=turn.querySelector('.book-turn-back');
   const prev=uploadedBook.querySelector('.book-prev'),next=uploadedBook.querySelector('.book-next'),count=uploadedBook.querySelector('.book-count');
-  const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)');let spread=0,busy=false,startX=null,suppressClick=false;
-  function image(node,index){node.hidden=index>=pages.length;node.removeAttribute('src');if(index<pages.length){node.src=pages[index];node.alt='Menu page '+(index+1);}}
-  function show(){image(left,spread*2);image(right,spread*2+1);prev.disabled=spread===0;next.disabled=(spread+1)*2>=pages.length;const first=spread*2+1,last=Math.min(pages.length,first+1);count.textContent='Pages '+first+(last>first?'–'+last:'')+' of '+pages.length;}
-  function go(direction){if(busy||direction<0&&spread===0||direction>0&&(spread+1)*2>=pages.length)return;const target=spread+direction;if(reduceMotion.matches){spread=target;show();return;}busy=true;front.style.backgroundImage='url("'+(direction>0?pages[spread*2+1]||pages[spread*2]:pages[spread*2])+'")';back.style.backgroundImage='url("'+(direction>0?pages[target*2]:pages[target*2+1]||pages[target*2])+'")';turn.className='book-turn '+(direction>0?'turn-next':'turn-prev');const done=event=>{if(event.target!==turn)return;turn.removeEventListener('animationend',done);spread=target;turn.className='book-turn';busy=false;show();};turn.addEventListener('animationend',done);}
+  const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)');let spread=minSpread,busy=false,startX=null,suppressClick=false;
+  function image(node,index){node.hidden=index<0||index>=pages.length;node.removeAttribute('src');if(!node.hidden){node.src=pages[index];node.alt=hasCover&&index===0?'Menu cover':'Menu page '+(index+1-offset);}}
+  function show(){const cover=hasCover&&spread===-1;spreadBox.classList.toggle('cover',cover);image(left,cover?-1:offset+spread*2);image(right,cover?0:offset+spread*2+1);prev.disabled=spread===minSpread;next.disabled=cover?total===0:(spread+1)*2>=total;const first=spread*2+1,last=Math.min(total,first+1);count.textContent=cover?'Cover':'Pages '+first+(last>first?'–'+last:'')+' of '+total;}
+  function go(direction){
+    if(busy||direction<0&&spread===minSpread||direction>0&&(spread===-1?total===0:(spread+1)*2>=total))return;
+    const target=spread+direction;
+    if(reduceMotion.matches){spread=target;show();return;}
+    busy=true;
+    const currentLeft=offset+spread*2,currentRight=offset+spread*2+1,targetLeft=offset+target*2,targetRight=offset+target*2+1;
+    front.style.backgroundImage='url("'+(direction>0?pages[spread===-1?0:currentRight]||pages[currentLeft]:pages[currentLeft])+'")';
+    back.style.backgroundImage='url("'+(direction>0?pages[targetLeft]:pages[target===-1?0:targetRight]||pages[targetLeft])+'")';
+    spreadBox.classList.toggle('cover',hasCover&&target===-1);
+    if(direction>0)image(right,targetRight);
+    else image(left,target===-1?-1:targetLeft);
+    turn.className='book-turn '+(direction>0?'turn-next':'turn-prev');
+    const done=event=>{if(event.target!==turn)return;turn.removeEventListener('animationend',done);spread=target;turn.className='book-turn';busy=false;show();};
+    turn.addEventListener('animationend',done);
+  }
   prev.onclick=()=>go(-1);next.onclick=()=>go(1);
   uploadedBook.querySelector('.book-left').onclick=()=>{if(suppressClick){suppressClick=false;return;}go(-1);};
   uploadedBook.querySelector('.book-right').onclick=()=>{if(suppressClick){suppressClick=false;return;}go(1);};
@@ -90,11 +119,22 @@ if(menu&&window.MENU_STYLE==='flip'){
   function show(){cards.forEach(c=>c.hidden=window.FLIP_PAGES==='item'?c!==groups[page]:c.dataset.category!==groups[page]);document.getElementById('page-indicator').textContent=groups.length?(window.FLIP_PAGES==='item'?groups[page].querySelector('h3').textContent:groups[page])+' · '+(page+1)+' / '+groups.length:'';document.getElementById('prev-page').disabled=page===0;document.getElementById('next-page').disabled=page>=groups.length-1;}
   document.getElementById('prev-page').onclick=()=>{page--;show();};document.getElementById('next-page').onclick=()=>{page++;show();};show();
 }
+document.querySelectorAll('[data-book-service]').forEach(link=>link.addEventListener('click',()=>{
+  const chosen=link.dataset.bookService;
+  const select=document.querySelector('#booking-form [name="service"]');
+  if(select)select.value=chosen;
+  try{sessionStorage.setItem('sitegenie-service-'+window.SITE_SLUG,chosen);}catch{}
+}));
 const form=document.getElementById('booking-form');
 if(form){
+  if(window.SITE_INDUSTRY==='services'&&form.elements.service){
+    try{const chosen=sessionStorage.getItem('sitegenie-service-'+window.SITE_SLUG);if(chosen)form.elements.service.value=chosen;}catch{}
+  }
   const dateInput=form.elements.date;
   const notice=document.getElementById('booking-notice');
   const noticeDays=Number(form.dataset.noticeDays)||0;
+  const dateString=day=>`${day.getFullYear()}-${String(day.getMonth()+1).padStart(2,'0')}-${String(day.getDate()).padStart(2,'0')}`;
+  dateInput.min=dateString(new Date());
   function updateBookingNotice(){
     const selected=dateInput.value.split('-').map(Number);
     const today=new Date();
@@ -102,10 +142,44 @@ if(form){
     const todayDay=Date.UTC(today.getFullYear(),today.getMonth(),today.getDate());
     const daysAhead=(chosenDay-todayDay)/86400000;
     notice.hidden=!(noticeDays>0&&daysAhead>=0&&daysAhead<noticeDays);
-    notice.textContent=notice.hidden?'':`This date is within the restaurant's preferred ${noticeDays}-day notice period. You can still send an enquiry, but availability may be limited.`;
+    notice.textContent=notice.hidden?'':`This date is within the business's preferred ${noticeDays}-day notice period. You can still send an enquiry, but availability may be limited.`;
   }
   dateInput.onchange=updateBookingNotice;
   dateInput.oninput=updateBookingNotice;
   updateBookingNotice();
-  form.onsubmit=async e=>{e.preventDefault();const data=Object.fromEntries(new FormData(form));data.guests=Number(data.guests);const response=await fetch('/api/public/'+encodeURIComponent(window.SITE_SLUG)+'/bookings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const result=await response.json();const message=document.getElementById('booking-message');message.textContent=response.ok?'Request sent. The restaurant will contact you to confirm.':result.detail||'Could not send request';message.className=response.ok?'success':'error';if(response.ok){form.reset();updateBookingNotice();}};
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    const data=Object.fromEntries(new FormData(form));data.guests=window.SITE_INDUSTRY==='services'?1:Number(data.guests);
+    const message=document.getElementById('booking-message');
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(data.date||'')||data.date<dateString(new Date())){
+      message.textContent='Choose today or a future date for your request.';
+      message.className='error';
+      return;
+    }
+    if(window.BOOKING_WHATSAPP){
+      const text=`${window.SITE_INDUSTRY==='services'?'Appointment':'Booking'} request for ${window.SITE_NAME||window.SITE_SLUG}\nName: ${data.name}\nPhone: ${data.phone}\nEmail: ${data.email}\nDate: ${data.date}\nTime: ${data.time}${data.service?'\nService: '+data.service:'\nGuests: '+data.guests}${data.note?'\nNote: '+data.note:''}`;
+      const url='https://wa.me/'+window.BOOKING_WHATSAPP+'?text='+encodeURIComponent(text);
+      message.textContent='WhatsApp opened. Tap Send to submit your request. The business will confirm with you.';
+      message.className='success';
+      const api=(window.SITE_API_BASE||'').replace(/\/$/,'');
+      if(api&&!window.IS_STATIC_EXPORT)fetch(api+'/api/public/'+encodeURIComponent(window.SITE_SLUG)+'/booking-attempts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),keepalive:true}).catch(()=>{});
+      window.location.href=url;
+      return;
+    }
+    if(window.IS_STATIC_EXPORT){
+      message.textContent='This request cannot be sent here. Please contact the business directly.';
+      message.className='error';
+      return;
+    }
+    try{
+      const response=await fetch('/api/public/'+encodeURIComponent(window.SITE_SLUG)+'/bookings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+      const result=await response.json();
+      message.textContent=response.ok?'Request sent. The business will contact you to confirm.':result.detail||'Could not send request';
+      message.className=response.ok?'success':'error';
+      if(response.ok){form.reset();updateBookingNotice();}
+    }catch{
+      message.textContent='Requests are temporarily unavailable. Please call us.';
+      message.className='error';
+    }
+  };
 }
