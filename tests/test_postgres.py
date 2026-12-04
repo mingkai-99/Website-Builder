@@ -9,6 +9,37 @@ psycopg = pytest.importorskip("psycopg")
 from psycopg import sql
 
 from app import create_app
+from postgres_db import initialize_postgres
+from scripts.provision_custom_domains import ProvisionError, activate_published_domain
+
+
+def test_domain_worker_activates_only_matching_published_site(postgres_url):
+    with psycopg.connect(postgres_url) as con:
+        initialize_postgres(con)
+        site_id = con.execute(
+            "INSERT INTO sites(name,slug,plan,published,custom_domain,content) VALUES(%s,%s,%s,%s,%s,%s) RETURNING id",
+            ("Kopi", "kopi", "premium", 1, "kopi.example.com", "{}"),
+        ).fetchone()[0]
+    request = {"site_id": site_id, "slug": "kopi", "domain": "kopi.example.com"}
+    checked = []
+
+    def visible_homepage(url):
+        checked.append(url)
+        with psycopg.connect(postgres_url) as check:
+            return 200 if check.execute("SELECT domain_active FROM sites WHERE id=%s", (site_id,)).fetchone()[0] else 404
+
+    activate_published_domain(request, {"database_url": postgres_url}, fetch=visible_homepage)
+    assert checked == ["https://kopi.example.com/"]
+    with psycopg.connect(postgres_url) as con:
+        assert con.execute("SELECT domain_active FROM sites WHERE id=%s", (site_id,)).fetchone()[0] == 1
+        con.execute("UPDATE sites SET domain_active=0 WHERE id=%s", (site_id,))
+    with pytest.raises(ProvisionError, match="homepage"):
+        activate_published_domain(request, {"database_url": postgres_url}, fetch=lambda _: 503)
+    with psycopg.connect(postgres_url) as con:
+        assert con.execute("SELECT domain_active FROM sites WHERE id=%s", (site_id,)).fetchone()[0] == 0
+        con.execute("UPDATE sites SET custom_domain=%s WHERE id=%s", ("new.example.com", site_id))
+    with pytest.raises(ProvisionError, match="changed"):
+        activate_published_domain(request, {"database_url": postgres_url}, fetch=lambda _: 200)
 
 
 @pytest.fixture

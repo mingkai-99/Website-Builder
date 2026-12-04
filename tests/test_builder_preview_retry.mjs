@@ -14,9 +14,10 @@ function previewHarness(responses) {
   const frame = { srcdoc: '' };
   let scheduled;
   const context = vm.createContext({
-    site: {}, previewTimer: null, previewVersion: 0, previewSchemaMismatchSince: 0,
+    site: {}, currentStage: 'info', previewTimer: null, previewVersion: 0, previewSchemaMismatchSince: 0,
     nextPreviewFrame: frame, activePreviewFrame: frame,
     $: () => status,
+    previewPresentation: () => ({ visible: true, mode: 'info' }),
     collectDraft: () => ({}),
     clearTimeout: () => {},
     setTimeout: callback => { scheduled = callback; return 1; },

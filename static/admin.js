@@ -10,18 +10,106 @@ async function loadTemplates(){
   select.onchange=show; show();
 }
 let allClients=[];
+let domainPollTimer=null;
+let editingClientId=null;
+function showClientEditor(mode){
+  $('admin-register').hidden=mode!=='add';
+  $('admin-edit').hidden=mode!=='edit';
+}
+function populateEditForm(){
+  const client=allClients.find(item=>String(item.id)===editingClientId);
+  const form=$('edit-client-form');
+  if(!client)return;
+  $('edit-client-name').textContent=client.name;
+  form.elements.namedItem('name').value=client.name;
+  form.elements.namedItem('email').value=client.owner_email||'';
+  form.elements.namedItem('password').value='';
+  $('edit-client-slug').textContent='/s/'+client.slug;
+  $('edit-client-template').textContent=templateNames[client.template]||client.template;
+  $('edit-client-plan').textContent=client.plan==='basic'?'Basic':'Premium';
+  $('edit-client-hosting').textContent=hostLabel(client.hosting_provider);
+}
+function hostLabel(value){return {cloudflare:'Cloudflare',hostinger:'Hostinger',sitegenie:'SiteGenie'}[value]||value||'-';}
+function openEditClient(id){
+  editingClientId=String(id);
+  populateEditForm();
+  $('edit-client-message').textContent='';
+  showClientEditor('edit');
+}
 function renderClients(){
   const q=$('client-search').value.trim().toLowerCase(), st=$('client-status').value;
   const list=allClients.filter(c=>(!q||[c.name,c.owner_email,c.slug,c.custom_domain].some(v=>String(v||'').toLowerCase().includes(q)))&&(!st||(st==='live'&&c.published)||(st==='draft'&&!c.published)||(st==='pending'&&c.custom_domain&&!c.domain_active)));
   $('count').textContent=(list.length===allClients.length?allClients.length:list.length+' of '+allClients.length)+' total';
-  $('clients').innerHTML=list.length?list.map(c=>'<tr><td><strong>'+escapeHtml(c.name)+'</strong><small>/s/'+escapeHtml(c.slug)+'</small></td><td>'+escapeHtml(c.owner_email||'-')+'</td><td>'+escapeHtml(templateNames[c.template]||c.template)+'</td><td>'+escapeHtml(c.plan==='basic'?'Basic':'Premium')+'</td><td><span class="pill '+(c.published?'live':'')+'">'+(c.published?'Live':'Draft')+'</span></td><td>'+(c.custom_domain?escapeHtml(c.custom_domain)+'<small>'+(c.domain_active?'Active':'Pending verification')+'</small>':'<span class="muted">-</span>')+'</td><td class="row-actions">'+(c.custom_domain&&!c.domain_active?'<button class="text-button activate-domain" data-id="'+c.id+'">Activate domain</button>':'')+'<a href="/s/'+encodeURIComponent(c.slug)+'" target="_blank" rel="noopener">Visit ↗</a></td></tr>').join(''):'<tr><td colspan="7" class="muted">'+(allClients.length?'No clients match.':'No restaurants yet.')+'</td></tr>';
-  document.querySelectorAll('.activate-domain').forEach(button=>button.onclick=async()=>{const response=await fetch('/api/admin/clients/'+button.dataset.id+'/domain/activate',{method:'POST'});if(response.ok)loadClients();});
+  const progress={queued:'Queued',checking_dns:'Checking DNS',configuring_https:'Setting up HTTPS',testing:'Testing website',failed:'Setup failed',stale:'Domain changed'};
+  $('clients').innerHTML=list.length?list.map(c=>{
+    const state=c.domain_setup_state||'not_started';
+    const busy=['queued','checking_dns','configuring_https','testing'].includes(state);
+    const awaitingAdmin=Boolean(c.published&&c.custom_domain&&!c.domain_active);
+    const siteStatus=!c.published?'Draft':c.publish_state==='failed'?'Publish failed':['building','uploading'].includes(c.publish_state)?'Publishing':awaitingAdmin?'Review ready':'Live';
+    const domainNote=!c.published?'Not published':c.domain_active?'Domain live':progress[state]||'Awaiting admin approval';
+    const missing=!c.custom_domain&&!c.published?'Add a custom domain and publish the review link':!c.custom_domain?'Add a custom domain in the website builder':!c.published?'Publish the review link first':'';
+    const action=c.plan==='premium'&&['sitegenie','cloudflare'].includes(c.hosting_provider)&&!c.domain_active?'<button class="text-button activate-domain" data-id="'+c.id+'"'+(busy||missing||c.publish_state==='failed'?' disabled':'')+'>'+(busy?'Activating…':state==='failed'?'Retry activation':'Approve & activate')+'</button>':'';
+    const editAction='<button class="text-button edit-client" data-id="'+c.id+'">Edit</button>';
+    const filesAction=c.release_built_at?'<a href="/api/admin/clients/'+c.id+'/export.zip" download title="Generated '+escapeHtml(c.release_built_at)+'">Download files</a>':'';
+    const detail=c.domain_setup_message?'<small>'+escapeHtml(c.domain_setup_message)+'</small>':'';
+    const visit=c.published?'<a href="/s/'+encodeURIComponent(c.slug)+'" target="_blank" rel="noopener">'+(awaitingAdmin?'Review site ↗':'Open site ↗')+'</a>':'';
+    const externalVisit=c.publish_state==='live'&&c.hosting_url?'<a href="'+escapeHtml(c.hosting_url)+'" target="_blank" rel="noopener">Open '+escapeHtml(hostLabel(c.hosting_provider))+' ↗</a>':'';
+    return '<tr><td><strong>'+escapeHtml(c.name)+'</strong><small>/s/'+escapeHtml(c.slug)+'</small></td><td>'+escapeHtml(c.owner_email||'-')+'</td><td>'+escapeHtml(templateNames[c.template]||c.template)+'</td><td>'+escapeHtml(c.plan==='basic'?'Basic':'Premium')+'</td><td>'+escapeHtml(hostLabel(c.hosting_provider))+'</td><td><span class="pill '+(siteStatus==='Live'?'live':'')+'">'+siteStatus+'</span></td><td>'+(c.custom_domain?escapeHtml(c.custom_domain)+'<small>'+domainNote+'</small>'+detail:'<span class="muted">-</span>')+(missing&&c.plan==='premium'?'<small>'+missing+'</small>':'')+'</td><td class="row-actions">'+editAction+visit+externalVisit+filesAction+action+'</td></tr>';
+  }).join(''):'<tr><td colspan="8" class="muted">'+(allClients.length?'No clients match.':'No clients yet.')+'</td></tr>';
+  document.querySelectorAll('.edit-client').forEach(button=>button.onclick=()=>openEditClient(button.dataset.id));
+  document.querySelectorAll('.activate-domain').forEach(button=>button.onclick=async()=>{
+    button.disabled=true;
+    try{
+      const response=await fetch('/api/admin/clients/'+button.dataset.id+'/domain/activate',{method:'POST'});
+      const result=await response.json();
+      const client=allClients.find(c=>String(c.id)===button.dataset.id);
+      if(client){client.domain_setup_state=response.ok?result.state:'failed';client.domain_setup_message=response.ok?'':result.detail||'Domain setup could not start';}
+    }catch{
+      const client=allClients.find(c=>String(c.id)===button.dataset.id);
+      if(client){client.domain_setup_state='failed';client.domain_setup_message='Could not reach SiteGenie. Try again.';}
+    }
+    renderClients();
+    loadClients();
+  });
 }
 async function loadClients(){
   const response=await fetch('/api/admin/clients'); if(!response.ok){location.href='/login';return;}
-  allClients=await response.json(); renderClients();
+  allClients=await response.json();
+  await Promise.all(allClients.filter(c=>c.custom_domain&&!c.domain_active).map(async c=>{
+    try{
+      const status=await fetch('/api/admin/clients/'+c.id+'/domain/status');
+      const result=await status.json();
+      c.domain_setup_state=status.ok?result.state:'failed';
+      c.domain_setup_message=status.ok?result.message:result.detail||'Could not check domain setup';
+      if(result.state==='active')c.domain_active=1;
+    }catch{c.domain_setup_state='failed';c.domain_setup_message='Could not check domain setup';}
+  }));
+  renderClients();
+  clearTimeout(domainPollTimer);
+  if(allClients.some(c=>['queued','checking_dns','configuring_https','testing'].includes(c.domain_setup_state)))domainPollTimer=setTimeout(loadClients,3000);
 }
 $('client-search').oninput=renderClients; $('client-status').onchange=renderClients;
+$('add-client-button').onclick=()=>{$('form-message').textContent='';showClientEditor('add');};
+document.querySelectorAll('.close-client-editor').forEach(button=>button.onclick=()=>showClientEditor(null));
+$('edit-client-form').onsubmit=async event=>{
+  event.preventDefault();
+  const form=event.currentTarget;
+  const button=form.querySelector('[type="submit"]');
+  const id=editingClientId;
+  if(!id)return;
+  button.disabled=true;
+  try{
+    const data=Object.fromEntries(new FormData(form));
+    const response=await fetch('/api/admin/clients/'+id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+    const result=await response.json();
+    $('edit-client-message').textContent=response.ok?'Client information saved.':result.detail||'Could not save client information';
+    $('edit-client-message').className=response.ok?'success':'error';
+    if(response.ok){await loadClients();populateEditForm();}
+  }catch{
+    $('edit-client-message').textContent='Could not reach SiteGenie. Try again.';
+    $('edit-client-message').className='error';
+  }finally{button.disabled=false;}
+};
 $('create-form').slug.oninput=e=>$('slug-preview').textContent=e.target.value||'your-name';
 $('create-form').onsubmit=async e=>{e.preventDefault();const f=e.currentTarget;const data=Object.fromEntries(new FormData(f));const response=await fetch('/api/admin/clients',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const result=await response.json();$('form-message').textContent=response.ok?'Client created. Share the login details with the owner.':result.detail||'Could not create client';$('form-message').className=response.ok?'success':'error';if(response.ok){f.reset();$('template-select').onchange();loadClients();}};
 $('logout').onclick=async()=>{await fetch('/api/logout',{method:'POST'});location.href='/login';};

@@ -1,12 +1,21 @@
 import hashlib
+from copy import deepcopy
 import hmac
+import ipaddress
 import json
 import os
 import re
 import secrets
 import sqlite3
+import tempfile
+import shutil
+import threading
+import time
 import uuid
-from datetime import date
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -20,7 +29,9 @@ from postgres_db import PostgresConnection, initialize_postgres, resolve_databas
 
 
 ROOT = Path(__file__).parent
-from template_packs import DEFAULT_TEMPLATE_KEY, FNB_DEFAULTS, get_template_pack, public_template_list
+from hosting import CloudflarePagesHosting, UnconfiguredHosting, external_providers_from_env, provider_from_env
+from site_export import export_site
+from template_packs import DEFAULT_TEMPLATE_KEY, FNB_DEFAULTS, TEMPLATE_STEPS, get_template_pack, public_template_list
 
 TEMPLATES = Jinja2Templates(directory=str(ROOT / "templates"))
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -213,8 +224,15 @@ class ClientIn(BaseModel):
     slug: str
     template: str = DEFAULT_TEMPLATE_KEY
     plan: str = "premium"
+    hosting_provider: str = "sitegenie"
     email: str
     password: str = Field(min_length=10)
+
+
+class ClientEditIn(BaseModel):
+    name: str = Field(min_length=2, max_length=100)
+    email: str
+    password: str = ""
 
 
 class BookingIn(BaseModel):
@@ -223,7 +241,8 @@ class BookingIn(BaseModel):
     phone: str = Field(min_length=4, max_length=40)
     date: str
     time: str
-    guests: int = Field(ge=1, le=30)
+    guests: int = Field(default=1, ge=1, le=30)
+    service: str = Field(default="", max_length=500)
     note: str = Field(default="", max_length=500)
 
 
@@ -252,6 +271,7 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
     upload_dir = Path(upload_dir or os.getenv("UPLOAD_DIR", ROOT / "data" / "uploads"))
     db_path.parent.mkdir(parents=True, exist_ok=True)
     upload_dir.mkdir(parents=True, exist_ok=True)
+    release_dir = Path(os.getenv("RELEASE_DIR", upload_dir.parent / "releases"))
     secret_path = db_path.parent / "session.key"
     if not secret_path.exists():
         secret_path.write_bytes(secrets.token_bytes(32))
@@ -291,6 +311,12 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
                 note TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
+            CREATE TABLE IF NOT EXISTS deploy_targets (
+                site_id INTEGER PRIMARY KEY REFERENCES sites(id), host TEXT NOT NULL,
+                ssh_user TEXT NOT NULL DEFAULT 'sitegenie', host_key TEXT NOT NULL DEFAULT '', configured_domain TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'untested', last_release TEXT NOT NULL DEFAULT '',
+                last_error TEXT NOT NULL DEFAULT '', last_deployed_at TEXT
+            );
             """)
             columns = {row["name"] for row in con.execute("PRAGMA table_info(sites)")}
             if "domain_active" not in columns:
@@ -299,9 +325,14 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
                 con.execute("ALTER TABLE sites ADD COLUMN template TEXT NOT NULL DEFAULT 'fnb'")
             if "plan" not in columns:
                 con.execute("ALTER TABLE sites ADD COLUMN plan TEXT NOT NULL DEFAULT 'premium'")
+            if "hosting_provider" not in columns:
+                con.execute("ALTER TABLE sites ADD COLUMN hosting_provider TEXT NOT NULL DEFAULT 'sitegenie'")
             if "published_content" not in columns:
                 con.execute("ALTER TABLE sites ADD COLUMN published_content TEXT")
                 con.execute("UPDATE sites SET published_content=content WHERE published=1")
+            deploy_columns = {row["name"] for row in con.execute("PRAGMA table_info(deploy_targets)")}
+            if "configured_domain" not in deploy_columns:
+                con.execute("ALTER TABLE deploy_targets ADD COLUMN configured_domain TEXT NOT NULL DEFAULT ''")
         demo_mode = os.getenv("TABLEFRONT_DEMO_ACCOUNTS") == "1"
         admin_email = os.getenv("ADMIN_EMAIL", "admin@local.test").strip().lower()
         admin_password = os.getenv("ADMIN_PASSWORD")
@@ -318,7 +349,15 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
             con.execute("INSERT INTO users(email,password_hash,role,site_id) VALUES(?,?,'client',?)",
                         ("client@gmail.com", hash_password("Test@1234"), site_id))
 
-    app = FastAPI(title="F&B Site Platform")
+    app = FastAPI(title="SiteGenie")
+    app.state.hosting = provider_from_env()
+    app.state.external_hosting = external_providers_from_env()
+
+    def hosting_for_site(site):
+        choice = site["hosting_provider"]
+        if choice == "sitegenie":
+            return app.state.hosting
+        return app.state.external_hosting.get(choice) or UnconfiguredHosting(choice, {"cloudflare": "Cloudflare", "hostinger": "Hostinger"}[choice])
     app.mount("/static", StaticFiles(directory=str(ROOT / "static")), name="static")
 
     def current_user(request):
@@ -342,22 +381,74 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
             row = con.execute("SELECT * FROM sites WHERE id=?", (site_id,)).fetchone()
         return dict(row) if row else None
 
+    deploy_locks = {}
+    deploy_locks_guard = threading.Lock()
+
+    @contextmanager
+    def deployment_lock(site_id):
+        """Serialize site publish operations, including the remote release swap."""
+        if database_url:
+            with connect() as lock_con:
+                lock_con.execute("SELECT pg_advisory_lock(?,?)", (83497, site_id))
+                try:
+                    yield
+                finally:
+                    lock_con.execute("SELECT pg_advisory_unlock(?,?)", (83497, site_id))
+        else:
+            with deploy_locks_guard:
+                lock = deploy_locks.setdefault(site_id, threading.Lock())
+            with lock:
+                yield
+
+    def template_steps_done(progress, plan):
+        return all(progress.get(step) for step in TEMPLATE_STEPS if plan == "premium" or step not in ("promotion", "booking", "career"))
+
+    def apply_completion_flags(content, stored, row, requested_info_saved=False):
+        """template_complete and info_saved only ever move from False to True."""
+        done = template_steps_done(complete_disabled_template_sections(content)["template_progress"], row["plan"])
+        if "template_complete" in stored:
+            content["template_complete"] = bool(stored["template_complete"]) or done
+            content["info_saved"] = bool(stored.get("info_saved")) or (requested_info_saved is True and content["template_complete"])
+        else:
+            content["template_complete"] = done
+            content["info_saved"] = bool(row["published"]) or (requested_info_saved is True and done)
+        return content
+
+    def complete_disabled_template_sections(content):
+        progress = dict(content["template_progress"])
+        for step in ("about", "promotion", "booking", "career"):
+            if not content.get(f"{step}_enabled", False):
+                progress[step] = True
+        content["template_progress"] = progress
+        return content
+
     def site_payload(row, live=False):
         stored = upgrade_career_poster(upgrade_promotions(json.loads(row["published_content"] if live and row["published_content"] else row["content"])))
         if "career_enabled" not in stored:
             stored["career_enabled"] = bool(stored.get("careers"))
         if "hero_layout" not in stored:
             stored["hero_layout"] = "full" if stored.get("hero_url") else "type"
-        return {"id": row["id"], "name": stored.get("business_name") or row["name"], "slug": row["slug"], "plan": row["plan"],
+        if "template_progress" not in stored:
+            stored["template_progress"] = {step: True for step in TEMPLATE_STEPS}
+            stored.setdefault("template_complete", True)
+            stored.setdefault("info_saved", True)
+        pack = get_template_pack(row["template"]) or get_template_pack(DEFAULT_TEMPLATE_KEY)
+        payload = complete_disabled_template_sections({"id": row["id"], "name": stored.get("business_name") or row["name"], "slug": row["slug"], "plan": row["plan"], "template": pack["key"], "hosting_provider": row["hosting_provider"],
                 "published": bool(row["published"]), "domain_active": bool(row["domain_active"] and stored.get("custom_domain", "") == (row["custom_domain"] or "")),
-                **DEFAULT_SITE, **stored, "menu_flip_effect": "page", "category_view": "tabs"}
+                **pack["defaults"], **stored, "menu_flip_effect": "page", "category_view": "tabs"})
+        return apply_completion_flags(payload, stored, row)
 
     def validate_plan_content(row, content):
         if row["plan"] == "basic" and (content["theme"] == "custom" or content["promotion_enabled"]
                 or content["promotions"] or (isinstance(content["promotion"], dict) and content["promotion"].get("title")) or content["booking_enabled"] or content["booking_notice_days"]
-                or content["career_enabled"] or content["careers"] or content["career_poster_url"]
+                or content["booking_whatsapp"] or content["career_enabled"] or content["careers"] or content["career_poster_url"]
                 or content["custom_domain"]):
             raise HTTPException(403, "This setting requires Premium")
+
+    def validate_template_progress(progress):
+        if (not isinstance(progress, dict) or set(progress) != set(TEMPLATE_STEPS)
+                or any(type(value) is not bool for value in progress.values())):
+            raise HTTPException(400, "Invalid template choices")
 
     @app.get("/login", response_class=HTMLResponse)
     def login_page(request: Request):
@@ -393,19 +484,136 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
     def list_clients(request: Request):
         require(request, "admin")
         with connect() as con:
-            rows = con.execute(("SELECT s.id,s.name,s.slug,s.template,s.plan,s.published,s.custom_domain,s.domain_active,u.email AS owner_email "
+            rows = con.execute(("SELECT s.id,s.name,s.slug,s.template,s.plan,s.hosting_provider,s.published,s.custom_domain,s.domain_active,u.email AS owner_email "
                 "FROM sites s LEFT JOIN users u ON u.site_id=s.id AND u.role='client' ORDER BY s.id DESC")).fetchall()
-        return [dict(row) for row in rows]
+        clients = [dict(row) for row in rows]
+        for client in clients:
+            client["release_built_at"] = release_built_at(latest_release(client["id"]))
+            client["publish_state"] = read_publish_status(client["id"]).get("state", "idle")
+            client["hosting_url"] = hosting_for_site(client).preview_url(client["slug"])
+        return clients
 
-    @app.post("/api/admin/clients/{site_id}/domain/activate")
+    def activation_directory():
+        configured = os.getenv("SITEGENIE_DOMAIN_ACTIVATION_DIR", "").strip()
+        if not configured:
+            raise HTTPException(503, "Domain automation is not configured on this server")
+        return Path(configured)
+
+    def activation_site(site_id):
+        with connect() as con:
+            row = con.execute("SELECT id,slug,plan,hosting_provider,published,custom_domain,domain_active FROM sites WHERE id=?", (site_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Restaurant not found")
+        return dict(row)
+
+    def activation_file(directory, site_id):
+        return directory / "status" / f"{site_id}.json"
+
+    def read_activation_status(directory, site_id):
+        path = activation_file(directory, site_id)
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError):
+            raise HTTPException(503, "Could not read domain setup status")
+
+    def write_activation_json(path, payload):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+        try:
+            temp.write_text(json.dumps(payload), encoding="utf-8")
+            os.replace(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+    @app.post("/api/admin/clients/{site_id}/domain/activate", status_code=202)
     def activate_domain(site_id: int, request: Request):
         require(request, "admin")
+        site = activation_site(site_id)
+        if site["hosting_provider"] == "cloudflare":
+            if site["plan"] != "premium" or not site["published"] or not site["custom_domain"] or not DOMAIN_RE.fullmatch(site["custom_domain"]):
+                raise HTTPException(409, "Save a valid custom domain and publish before activation")
+            if read_publish_status(site_id).get("state") != "live":
+                raise HTTPException(409, "Publish the website to Cloudflare before activating its domain")
+            hosting = hosting_for_site(site)
+            if not isinstance(hosting, CloudflarePagesHosting):
+                raise HTTPException(503, "Cloudflare publishing is not configured")
+            result = hosting.attach_domain(site["slug"], site["custom_domain"])
+            if not result.ok:
+                raise HTTPException(503, result.error)
+            return {"state": "queued", "domain": site["custom_domain"]}
+        if site["hosting_provider"] != "sitegenie":
+            raise HTTPException(409, "Domain activation is not available for this host")
+        directory = activation_directory()
         with connect() as con:
-            row = con.execute("SELECT custom_domain FROM sites WHERE id=?", (site_id,)).fetchone()
-            if not row or not row["custom_domain"]:
-                raise HTTPException(404, "Domain request not found")
-            con.execute("UPDATE sites SET domain_active=1 WHERE id=?", (site_id,))
-        return {"domain_active": True}
+            if not database_url:
+                con.execute("BEGIN IMMEDIATE")
+            query = "SELECT id,slug,plan,hosting_provider,published,custom_domain,domain_active FROM sites WHERE id=?"
+            row = con.execute(query + (" FOR UPDATE" if database_url else ""), (site_id,)).fetchone()
+            if not row:
+                raise HTTPException(404, "Restaurant not found")
+            site = dict(row)
+            if site["hosting_provider"] != "sitegenie":
+                raise HTTPException(409, "External hosting domain activation is not configured yet")
+            if not site["published"] or not site["custom_domain"]:
+                raise HTTPException(409, "The restaurant must save its domain and publish before activation")
+            if site["plan"] != "premium" or not DOMAIN_RE.fullmatch(site["custom_domain"]):
+                raise HTTPException(409, "The published domain is not valid for activation")
+            try:
+                ipaddress.IPv4Address(os.getenv("SITEGENIE_PUBLIC_IPV4", ""))
+            except ipaddress.AddressValueError:
+                raise HTTPException(503, "This server's public IPv4 is not configured")
+            if site["domain_active"]:
+                return {"state": "active", "domain": site["custom_domain"]}
+            previous = read_activation_status(directory, site_id)
+            if previous and previous.get("domain") == site["custom_domain"] and previous.get("slug") == site["slug"] and previous.get("state") in ("queued", "checking_dns", "configuring_https", "testing"):
+                return {"state": previous["state"], "request_id": previous["request_id"], "domain": site["custom_domain"]}
+            request_data = {"request_id": uuid.uuid4().hex, "site_id": site_id, "slug": site["slug"], "domain": site["custom_domain"]}
+            status_path = activation_file(directory, site_id)
+            try:
+                write_activation_json(status_path, {**request_data, "state": "queued", "message": "Waiting for domain setup"})
+                write_activation_json(directory / "requests" / f"{request_data['request_id']}.json", request_data)
+            except OSError as error:
+                try:
+                    if previous is None:
+                        status_path.unlink(missing_ok=True)
+                    else:
+                        write_activation_json(status_path, previous)
+                except OSError:
+                    pass
+                raise HTTPException(503, "Could not queue domain setup on this server") from error
+            return {"state": "queued", "request_id": request_data["request_id"], "domain": site["custom_domain"]}
+
+    @app.get("/api/admin/clients/{site_id}/domain/status")
+    def domain_activation_status(site_id: int, request: Request):
+        require(request, "admin")
+        site = activation_site(site_id)
+        if site["hosting_provider"] == "cloudflare":
+            hosting = hosting_for_site(site)
+            if not isinstance(hosting, CloudflarePagesHosting):
+                raise HTTPException(503, "Cloudflare publishing is not configured")
+            if not site["published"] or not site["custom_domain"]:
+                return {"state": "not_started"}
+            raw_state = hosting.domain_status(site["slug"], site["custom_domain"])
+            state = {"active": "active", "initializing": "configuring_https", "pending": "checking_dns", "not_started": "not_started"}.get(raw_state, "failed")
+            with connect() as con:
+                con.execute("UPDATE sites SET domain_active=? WHERE id=? AND custom_domain=? AND published=1",
+                            (int(state == "active"), site_id, site["custom_domain"]))
+            return {"state": state, "domain": site["custom_domain"]}
+        if site["hosting_provider"] != "sitegenie":
+            return {"state": "not_started"}
+        if site["domain_active"]:
+            return {"state": "active", "domain": site["custom_domain"]}
+        directory = activation_directory()
+        status = read_activation_status(directory, site_id)
+        if not status:
+            return {"state": "not_started"}
+        if not site["published"] or status.get("domain") != site["custom_domain"] or status.get("slug") != site["slug"]:
+            return {"state": "stale", "message": "The published domain changed. Start setup again."}
+        if status.get("state") == "active":
+            return {"state": "stale", "message": "The domain is no longer active. Start setup again."}
+        return {"state": status.get("state", "failed"), "message": status.get("message", "")}
 
     @app.get("/api/admin/templates")
     def list_templates(request: Request):
@@ -424,22 +632,63 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
             raise HTTPException(400, "Unknown template")
         if data.plan not in ("basic", "premium"):
             raise HTTPException(400, "Unknown plan")
-        content = dict(pack["defaults"])
+        if data.hosting_provider not in ("sitegenie", "cloudflare", "hostinger"):
+            raise HTTPException(400, "Unknown hosting provider")
+        content = deepcopy(pack["defaults"])
         try:
             with connect() as con:
-                site_id = con.execute("INSERT INTO sites(name,slug,template,plan,content) VALUES(?,?,?,?,?) RETURNING id",
-                                      (data.name.strip(), slug, pack["key"], data.plan, json.dumps(content))).fetchone()["id"]
+                site_id = con.execute("INSERT INTO sites(name,slug,template,plan,hosting_provider,content) VALUES(?,?,?,?,?,?) RETURNING id",
+                                      (data.name.strip(), slug, pack["key"], data.plan, data.hosting_provider, json.dumps(content))).fetchone()["id"]
                 con.execute("INSERT INTO users(email,password_hash,role,site_id) VALUES(?,?,'client',?)",
                             (email, hash_password(data.password), site_id))
         except (sqlite3.IntegrityError, psycopg.IntegrityError):
             raise HTTPException(400, "Slug or email already in use")
-        return {"id": site_id, "name": data.name.strip(), "slug": slug, "email": email, "template": pack["key"], "plan": data.plan}
+        return {"id": site_id, "name": data.name.strip(), "slug": slug, "email": email, "template": pack["key"], "plan": data.plan, "hosting_provider": data.hosting_provider}
+
+    @app.patch("/api/admin/clients/{site_id}")
+    def edit_client(site_id: int, data: ClientEditIn, request: Request):
+        require(request, "admin")
+        name = data.name.strip()
+        email = data.email.strip().lower()
+        password = data.password
+        if len(name) < 2 or "@" not in email or any(char.isspace() for char in email):
+            raise HTTPException(400, "Enter a restaurant name and valid owner email")
+        if password and len(password) < 10:
+            raise HTTPException(400, "New password must have at least 10 characters")
+        try:
+            with connect() as con:
+                site = con.execute("SELECT id FROM sites WHERE id=?", (site_id,)).fetchone()
+                user = con.execute("SELECT id FROM users WHERE site_id=? AND role='client'", (site_id,)).fetchone()
+                if not site or not user:
+                    raise HTTPException(404, "Restaurant not found")
+                con.execute("UPDATE sites SET name=? WHERE id=?", (name, site_id))
+                if password:
+                    con.execute("UPDATE users SET email=?,password_hash=? WHERE id=?", (email, hash_password(password), user["id"]))
+                else:
+                    con.execute("UPDATE users SET email=? WHERE id=?", (email, user["id"]))
+        except (sqlite3.IntegrityError, psycopg.IntegrityError) as error:
+            raise HTTPException(409, "Owner email already in use") from error
+        return {"id": site_id, "name": name, "email": email}
 
     @app.get("/builder", response_class=HTMLResponse)
     def builder_page(request: Request):
         user = require(request, "client")
         pack = get_template_pack(get_site(user["site_id"])["template"]) or get_template_pack(DEFAULT_TEMPLATE_KEY)
-        response = TEMPLATES.TemplateResponse(request, pack["builder_template"], {"social_platforms": SOCIAL_PLATFORMS, "plan": get_site(user["site_id"])["plan"]})
+        dns_ipv4 = os.getenv("SITEGENIE_PUBLIC_IPV4", "").strip()
+        try:
+            dns_ipv4 = str(ipaddress.IPv4Address(dns_ipv4))
+        except ipaddress.AddressValueError:
+            dns_ipv4 = ""
+        site = get_site(user["site_id"])
+        if site["hosting_provider"] != "sitegenie":
+            dns_ipv4 = ""
+        hosting = hosting_for_site(site)
+        cname_target = hosting.dns_target()
+        if site["hosting_provider"] == "cloudflare":
+            cname_target = hosting.preview_url(site["slug"]).removeprefix("https://")
+        if not DOMAIN_RE.fullmatch(cname_target):
+            cname_target = ""
+        response = TEMPLATES.TemplateResponse(request, pack["builder_template"], {"social_platforms": SOCIAL_PLATFORMS, "plan": site["plan"], "hosting_provider": site["hosting_provider"], "dns_ipv4": dns_ipv4, "cname_target": cname_target, "industry": pack})
         response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -469,17 +718,29 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
             stored["career_enabled"] = bool(stored.get("careers"))
         if "hero_layout" not in stored:
             stored["hero_layout"] = "full" if stored.get("hero_url") else "type"
-        content = {**DEFAULT_SITE, **upgrade_career_poster(upgrade_promotions(stored)), "menu_flip_effect": "page"}
+        if "template_progress" not in stored:
+            stored["template_progress"] = {step: True for step in TEMPLATE_STEPS}
+            stored.setdefault("template_complete", True)
+            stored.setdefault("info_saved", True)
+        pack = get_template_pack(row["template"]) or get_template_pack(DEFAULT_TEMPLATE_KEY)
+        content = {**pack["defaults"], **upgrade_career_poster(upgrade_promotions(stored)), "menu_flip_effect": "page"}
         allowed = set(DEFAULT_SITE)
         if set(data) - allowed:
             raise HTTPException(400, "Unknown field")
         content.update(data)
+        validate_template_progress(content["template_progress"])
+        complete_disabled_template_sections(content)
+        apply_completion_flags(content, stored, row, data.get("info_saved"))
         content["category_view"] = "tabs"
         if "promotion" in data and "promotions" not in data and not stored.get("promotions"):
             content["promotions"] = legacy_promotion_items(content["promotion"])
             if "promotion_enabled" not in data:
                 content["promotion_enabled"] = bool(content["promotions"])
         validate_plan_content(row, content)
+        if row["template"] == "products" and content["booking_enabled"]:
+            raise HTTPException(400, "Booking is not available for product sites")
+        if row["template"] == "services" and content["booking_enabled"] and content["menu_source"] != "items":
+            raise HTTPException(400, "Appointments require listed services")
         if content["menu_style"] not in ("list", "flip", "category", "single") or content["grid_columns"] not in (1, 2, 3) or (content["menu_style"] == "single" and content["menu_source"] != "upload"):
             raise HTTPException(400, "Invalid menu settings")
         if content["menu_hover_effect"] not in ("none", "lift", "zoom", "highlight"):
@@ -488,6 +749,8 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
             raise HTTPException(400, "Invalid menu flip effect")
         if content["menu_source"] not in ("items", "upload") or not isinstance(content["menu_pages"], list) or len(content["menu_pages"]) > 40 or any(not isinstance(url, str) or not UPLOAD_URL_RE.fullmatch(url) or not url.startswith(f"/uploads/{user['site_id']}/") for url in content["menu_pages"]):
             raise HTTPException(400, "Invalid menu pages")
+        if not isinstance(content["menu_has_cover"], bool):
+            raise HTTPException(400, "Invalid menu cover setting")
         if content["menu_orientation"] not in ("", "portrait", "landscape") or (content["menu_source"] == "upload" and content["menu_orientation"] == "landscape" and content["menu_style"] == "flip"):
             raise HTTPException(400, "Invalid menu orientation")
         if not isinstance(content["menu_source_selected"], bool):
@@ -520,6 +783,8 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
             raise HTTPException(400, "Invalid transparency")
         if content["hero_layout"] not in ("full", "split", "type"):
             raise HTTPException(400, "Invalid hero layout")
+        if content["hero_size"] not in ("", "wide", "card"):
+            raise HTTPException(400, "Invalid main section size")
         if content["hero_background_mode"] not in ("solid", "gradient"):
             raise HTTPException(400, "Invalid hero background mode")
         if content["custom_font"] not in ("classic", "modern"):
@@ -547,6 +812,8 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
             raise HTTPException(400, "Invalid promotion")
         validate_promotions(content, user["site_id"])
         validate_social_links(content, require_checked_url=True)
+        if not isinstance(content["booking_whatsapp"], str) or (content["booking_whatsapp"] and not re.fullmatch(r"[1-9][0-9]{7,14}", content["booking_whatsapp"])):
+            raise HTTPException(400, "Enter a WhatsApp number in international format without + or spaces")
         about = content["about"]
         if not isinstance(about, dict) or any(not isinstance(about.get(key), str) or len(about[key]) > 2000 for key in ("title", "description", "image_url")):
             raise HTTPException(400, "Invalid about section")
@@ -559,6 +826,8 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
             for item in content[key]:
                 if not isinstance(item, dict) or any(not isinstance(item.get(field), str) or len(item[field]) > 500 for field in required):
                     raise HTTPException(400, "Invalid item")
+                if key == "menu" and (not isinstance(item.get("duration", ""), str) or len(item.get("duration", "")) > 100):
+                    raise HTTPException(400, "Invalid service duration")
                 if key == "menu" and item.get("image_url", "") and not str(item["image_url"]).startswith("/uploads/"):
                     raise HTTPException(400, "Invalid image URL")
                 if key == "locations" and (not isinstance(item.get("image_url", ""), str) or (item.get("image_url") and not item["image_url"].startswith("/uploads/"))):
@@ -571,26 +840,184 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
             con.execute("UPDATE sites SET content=? WHERE id=?", (json.dumps(content), user["site_id"]))
         return site_payload(get_site(user["site_id"]))
 
+    def latest_release(site_id):
+        """Newest generated website folder for a site, or None."""
+        folder = release_dir / str(site_id)
+        if not folder.is_dir():
+            return None
+        releases = sorted(path for path in folder.iterdir() if path.is_dir() and not path.name.startswith("."))
+        return releases[-1] if releases else None
+
+    def release_built_at(release):
+        """Release folders are named YYYYMMDDTHHMMSSZ-<nanoseconds>, so they sort oldest to newest; return the time as ISO text."""
+        if release is None:
+            return None
+        stamp = release.name.split("-")[0]
+        return f"{stamp[0:4]}-{stamp[4:6]}-{stamp[6:8]}T{stamp[9:11]}:{stamp[11:13]}:{stamp[13:15]}Z"
+
+    def build_release(request, site_id):
+        """Convert the published site to static HTML on the server and keep the last three copies."""
+        row = get_site(site_id)
+        site = site_payload(row, live=True)
+        api_base = os.getenv("SITEGENIE_API_BASE", "").rstrip("/") or None
+        pages = ["home"] if site["navigation_mode"] != "pages" else ["home", "about", "promotions", "menu", "locations", "careers", "book"]
+        parent = release_dir / str(site_id)
+        parent.mkdir(parents=True, exist_ok=True)
+        name = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + f"{time.time_ns():020d}"
+        building = parent / (".building-" + name)
+        try:
+            export_site(lambda page: render_site(request, row, page=page, api_base=api_base, static_export=True).body.decode("utf-8"),
+                        building, ROOT / "static", upload_dir, site_id=site_id, pages=pages)
+            building.rename(parent / name)
+        except (OSError, ValueError) as error:
+            shutil.rmtree(building, ignore_errors=True)
+            return {"state": "failed", "error": str(error)[:300]}
+        for old in sorted(path for path in parent.iterdir() if path.is_dir() and not path.name.startswith("."))[:-3]:
+            shutil.rmtree(old, ignore_errors=True)
+        return {"state": "built", "error": "", "built_at": release_built_at(parent / name)}
+
+    @app.get("/api/admin/clients/{site_id}/export.zip")
+    def admin_export_website(site_id: int, request: Request):
+        require(request, "admin")
+        release = latest_release(site_id)
+        if release is None:
+            raise HTTPException(404, "No website files have been generated yet. Ask the client to publish.")
+        slug = get_site(site_id)["slug"]
+        with tempfile.TemporaryDirectory(prefix="sitegenie-zip-") as scratch:
+            archive = Path(scratch) / "website.zip"
+            with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
+                for path in sorted(release.rglob("*")):
+                    if path.is_file():
+                        bundle.write(path, path.relative_to(release).as_posix())
+            content = archive.read_bytes()
+        filename = re.sub(r"[^a-z0-9-]", "", slug.lower()) or "website"
+        return Response(content=content, media_type="application/zip", headers={"Cache-Control": "no-store",
+            "Content-Disposition": f'attachment; filename="{filename}-website.zip"'})
+
+    status_lock = threading.Lock()
+    publish_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="publish")
+    running_jobs = set()
+    rerun_jobs = set()
+
+    def publish_status_path(site_id):
+        return release_dir / str(site_id) / "status.json"
+
+    def read_publish_status(site_id):
+        try:
+            return json.loads(publish_status_path(site_id).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {"state": "idle"}
+
+    def write_publish_status(site_id, **changes):
+        with status_lock:
+            data = read_publish_status(site_id)
+            data.update(changes)
+            path = publish_status_path(site_id)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = path.with_name(f".status-{secrets.token_hex(4)}.tmp")
+            temporary.write_text(json.dumps(data), encoding="utf-8")
+            temporary.replace(path)
+            return data
+
+    def public_publish_status(site_id):
+        data = read_publish_status(site_id)
+        hosting = hosting_for_site(get_site(site_id))
+        return {"state": data.get("state", "idle"), "step": data.get("step", ""), "error": data.get("error", ""),
+                "live_at": data.get("live_at"), "host": hosting.label, "uploads": hosting.uploads,
+                "hosting_url": hosting.preview_url(get_site(site_id)["slug"])}
+
+    def now_text():
+        return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def publish_job(request, site_id):
+        try:
+            while True:
+                with deployment_lock(site_id):
+                    rerun_jobs.discard(site_id)
+                row = get_site(site_id)
+                if not row["published"]:
+                    final = {"state": "offline", "step": "", "error": ""}
+                else:
+                    write_publish_status(site_id, state="building", step="preparing", error="")
+                    built = build_release(request, site_id)
+                    if built["state"] != "built":
+                        final = {"state": "failed", "step": "preparing", "error": built["error"]}
+                    elif not get_site(site_id)["published"]:
+                        final = {"state": "offline", "step": "", "error": ""}
+                    else:
+                        hosting = hosting_for_site(row)
+                        result = None
+                        if hosting.uploads:
+                            write_publish_status(site_id, state="uploading", step="sending", error="")
+                            result = hosting.deploy(row["slug"], latest_release(site_id))
+                        if result is not None and not result.ok:
+                            final = {"state": "failed", "step": "sending", "error": result.error}
+                        else:
+                            final = {"state": "live", "step": "", "error": "", "live_at": now_text()}
+                with deployment_lock(site_id):
+                    if site_id in rerun_jobs:
+                        continue
+                    write_publish_status(site_id, **final)
+                    running_jobs.discard(site_id)
+                    return
+        except Exception as error:  # a background job must always leave a final state
+            write_publish_status(site_id, state="failed", step="", error=str(error)[:300])
+            with deployment_lock(site_id):
+                running_jobs.discard(site_id)
+
+    def start_publish_job(request, site_id):
+        """Queue a build and upload. If one is already running, run it again afterwards with the newest content."""
+        write_publish_status(site_id, state="building", step="preparing", error="")
+        if site_id in running_jobs:
+            rerun_jobs.add(site_id)
+            return
+        running_jobs.add(site_id)
+        publish_pool.submit(publish_job, request, site_id)
+
+    @app.get("/api/client/publish-status")
+    def client_publish_status(request: Request):
+        user = require(request, "client")
+        return public_publish_status(user["site_id"])
+
     @app.post("/api/client/publish")
     def publish(request: Request):
         user = require(request, "client")
+        with deployment_lock(user["site_id"]):
+            return publish_locked(request, user["site_id"])
+
+    def publish_locked(request, site_id):
+        current = site_payload(get_site(site_id))
+        if not current["template_complete"]:
+            raise HTTPException(400, "Finish and save your website template before publishing.")
+        if not current["info_saved"]:
+            raise HTTPException(400, "Add your website info and select Save now before publishing.")
+        if current["template"] == "services" and current["booking_enabled"] and not any(item.get("name", "").strip() for item in current["menu"]):
+            raise HTTPException(400, "Add a service before publishing appointment requests.")
+        if current["hosting_provider"] == "cloudflare" and current["booking_enabled"] and not current["booking_whatsapp"]:
+            raise HTTPException(400, "Add a WhatsApp number for enquiries before publishing to Cloudflare.")
         try:
             with connect() as con:
-                row = con.execute("SELECT content FROM sites WHERE id=?", (user["site_id"],)).fetchone()
+                row = con.execute("SELECT content FROM sites WHERE id=?", (site_id,)).fetchone()
                 domain = json.loads(row["content"]).get("custom_domain", "") or None
                 con.execute("""UPDATE sites SET published=1,published_content=content,custom_domain=?,
                     domain_active=CASE WHEN COALESCE(custom_domain,'')=COALESCE(?,'') THEN domain_active ELSE 0 END
-                    WHERE id=?""", (domain, domain, user["site_id"]))
+                    WHERE id=?""", (domain, domain, site_id))
         except (sqlite3.IntegrityError, psycopg.IntegrityError):
             raise HTTPException(400, "Domain already in use")
-        return {"published": True}
+        start_publish_job(request, site_id)
+        return {"published": True, "publish": public_publish_status(site_id)}
 
     @app.post("/api/client/unpublish")
     def unpublish(request: Request):
         user = require(request, "client")
-        with connect() as con:
-            con.execute("UPDATE sites SET published=0 WHERE id=?", (user["site_id"],))
-        return {"published": False}
+        with deployment_lock(user["site_id"]):
+            with connect() as con:
+                con.execute("UPDATE sites SET published=0 WHERE id=?", (user["site_id"],))
+            site = get_site(user["site_id"])
+            removed = hosting_for_site(site).remove(site["slug"])
+            shutil.rmtree(release_dir / str(user["site_id"]), ignore_errors=True)
+            write_publish_status(user["site_id"], state="offline" if removed.ok else "failed", step="", error=removed.error)
+            return {"published": False, "publish": public_publish_status(user["site_id"])}
 
     @app.post("/api/client/upload")
     async def upload(request: Request, file: UploadFile = File(...)):
@@ -681,44 +1108,94 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
             content = json.loads(row["published_content"] or row["content"])
             if not content["booking_enabled"]:
                 raise HTTPException(403, "Bookings are disabled")
-            try:
-                if date.fromisoformat(data.date) < date.today():
-                    raise ValueError()
-            except ValueError:
-                raise HTTPException(400, "Invalid date")
-            if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", data.time):
-                raise HTTPException(400, "Invalid time")
-            booking_id = con.execute("""INSERT INTO bookings(site_id,name,email,phone,date,time,guests,note)
-                VALUES(?,?,?,?,?,?,?,?) RETURNING id""", (row["id"], data.name.strip(), data.email.strip(), data.phone.strip(),
-                data.date, data.time, data.guests, data.note.strip())).fetchone()["id"]
+            validate_booking_service(row, content, data)
+            booking_id = insert_booking(con, row["id"], data, "pending")
         return {"id": booking_id, "status": "pending"}
 
-    def render_site(request, row, site_override=None, is_preview=False):
+    def validate_booking_service(row, content, data):
+        if row["template"] == "services":
+            if not data.service or data.service not in {item.get("name") for item in content.get("menu", [])}:
+                raise HTTPException(400, "Choose a listed service")
+        elif data.service:
+            raise HTTPException(400, "Service is unavailable")
+
+    def insert_booking(con, site_id, data, status):
+        try:
+            if date.fromisoformat(data.date) < date.today():
+                raise ValueError()
+        except ValueError:
+            raise HTTPException(400, "Invalid date")
+        if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", data.time):
+            raise HTTPException(400, "Invalid time")
+        note = (f"Service: {data.service.strip()}\n" if data.service else "") + data.note.strip()
+        return con.execute("""INSERT INTO bookings(site_id,name,email,phone,date,time,guests,note,status)
+            VALUES(?,?,?,?,?,?,?,?,?) RETURNING id""", (site_id, data.name.strip(), data.email.strip(), data.phone.strip(),
+            data.date, data.time, data.guests, note, status)).fetchone()["id"]
+
+    def booking_attempt_site(slug, request):
+        with connect() as con:
+            row = con.execute("SELECT * FROM sites WHERE slug=? AND published=1", (slug,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Site not found")
+        content = json.loads(row["published_content"] or row["content"])
+        if row["plan"] != "premium" or not content.get("booking_enabled") or not content.get("booking_whatsapp"):
+            raise HTTPException(403, "WhatsApp bookings are disabled")
+        origin = request.headers.get("origin", "")
+        allowed = {str(request.base_url).rstrip("/")}
+        if row["custom_domain"]:
+            allowed.add("https://" + row["custom_domain"])
+        if origin not in allowed:
+            raise HTTPException(403, "Origin is not allowed")
+        return row, origin
+
+    @app.options("/api/public/{slug}/booking-attempts")
+    def booking_attempt_preflight(slug: str, request: Request):
+        _, origin = booking_attempt_site(slug, request)
+        return Response(status_code=204, headers={"Access-Control-Allow-Origin": origin,
+            "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Allow-Headers": "Content-Type", "Vary": "Origin"})
+
+    @app.post("/api/public/{slug}/booking-attempts", status_code=201)
+    def create_booking_attempt(slug: str, data: BookingIn, request: Request):
+        row, origin = booking_attempt_site(slug, request)
+        validate_booking_service(row, json.loads(row["published_content"] or row["content"]), data)
+        with connect() as con:
+            booking_id = insert_booking(con, row["id"], data, "started")
+        return Response(content=json.dumps({"id": booking_id, "status": "started"}), status_code=201,
+                        media_type="application/json", headers={"Access-Control-Allow-Origin": origin, "Vary": "Origin"})
+
+    def render_site(request, row, site_override=None, is_preview=False, page=None, api_base=None, static_export=False):
         site = site_override or site_payload(row, live=not is_preview)
+        industry = get_template_pack(row["template"]) or get_template_pack(DEFAULT_TEMPLATE_KEY)
         social_links = [{"key": key, "label": SOCIAL_LABELS[key], "url": entry["url"]} for key, entry in site["social_links"].items()
                         if key in SOCIAL_LABELS and entry["enabled"] and entry["url"]]
         categories = list(dict.fromkeys(item["category"] or "Other" for item in site["menu"]))
-        page = request.query_params.get("page", "home")
+        page = page or request.query_params.get("page", "home")
         if page not in ("home", "about", "promotions", "menu", "locations", "careers", "book"):
             page = "home"
         today = date.today().isoformat()
         visible_promotions = [offer for offer in site["promotions"] if offer["title"].strip() and
-                              (is_preview or ((not offer["starts_on"] or offer["starts_on"] <= today) and
+                              (is_preview or static_export or ((not offer["starts_on"] or offer["starts_on"] <= today) and
                                               (not offer["ends_on"] or today <= offer["ends_on"])))]
         if is_preview and site["promotion_enabled"] and not visible_promotions:
             visible_promotions = [{"title": "Your promotion", "description": "Add your offer in Website Info.",
                                    "image_url": "", "button_label": "", "button_url": "", "starts_on": "", "ends_on": ""}]
-        visible_promotions = [{**offer, "date_label": promotion_date_label(offer)} for offer in visible_promotions]
+        visible_promotions = [{**offer, "date_label": promotion_date_label(offer),
+            "active_now": (not offer["starts_on"] or offer["starts_on"] <= today) and (not offer["ends_on"] or today <= offer["ends_on"])} for offer in visible_promotions]
         navigation_links = []
         if site["about_enabled"]:
             navigation_links.append(("about", "About"))
         if site["promotion_enabled"] and visible_promotions:
             navigation_links.append(("promotions", "Promotions"))
-        navigation_links.extend((("menu", "Menu"), ("locations", "Locations")))
+        navigation_links.extend((("menu", industry["catalog_title"]), ("locations", "Locations")))
         if site["career_enabled"]:
             navigation_links.append(("careers", "Careers"))
         if site["booking_enabled"]:
-            navigation_links.append(("book", "Book a table"))
+            navigation_links.append(("book", industry["booking_action"]))
+        if site.get("template_building"):
+            section_steps = {"about": "about", "promotions": "promotion", "menu": "menu", "locations": "location", "careers": "career", "book": "booking"}
+            navigation_links = [(key, label) for key, label in navigation_links if site["template_progress"][section_steps[key]]]
+            if not navigation_links:
+                navigation_links = [("menu", industry["catalog_title"]), ("locations", "Locations")]
         page_color = PICTURE_TINT_COLOR if site["page_background_mode"] == "picture" else site["background_color"]
         accent_color = (site["hero_color"] or site["brand_color"]) if site["accent_matches_hero"] and site["hero_layout"] == "type" else site["brand_color"]
         palette = custom_palette(accent_color, page_color) if site["theme"] == "custom" else None
@@ -785,9 +1262,10 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
             shade = .1 if hero_palette["hero_light"] else .45
             palette["hero_gradient_end"] = "#" + "".join(f"{round(channel * (1 - shade)):02x}" for channel in hero_rgb)
             palette["hero_solid"] = site["hero_background_mode"] == "solid"
-        return TEMPLATES.TemplateResponse(request, (get_template_pack(row["template"]) or get_template_pack(DEFAULT_TEMPLATE_KEY))["site_template"], {"site": site, "categories": categories, "promotions": visible_promotions,
+        return TEMPLATES.TemplateResponse(request, industry["site_template"], {"site": site, "industry": industry, "categories": categories, "promotions": visible_promotions,
                                                             "navigation_links": navigation_links,
-                                                            "social_links": social_links, "is_preview": is_preview, "current_page": page, "palette": palette})
+                                                            "social_links": social_links, "is_preview": is_preview, "static_export": static_export, "current_page": page, "palette": palette,
+                                                            "api_base": "" if static_export else (api_base if api_base is not None else os.getenv("SITEGENIE_API_BASE", "").rstrip("/") or str(request.base_url).rstrip("/"))})
 
     @app.get("/preview", response_class=HTMLResponse)
     def preview(request: Request):
@@ -797,17 +1275,26 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
     @app.post("/api/client/preview", response_class=HTMLResponse)
     async def live_preview(request: Request):
         user = require(request, "client")
+        mode = request.query_params.get("mode", "info")
+        if mode not in ("info", "template"):
+            raise HTTPException(400, "Invalid preview mode")
         data = await request.json()
         if not isinstance(data, dict) or set(data) - set(DEFAULT_SITE):
             raise HTTPException(400, "Invalid preview content")
         row = get_site(user["site_id"])
         site = {**site_payload(row), **data}
+        validate_template_progress(site["template_progress"])
+        complete_disabled_template_sections(site)
         site["category_view"] = "tabs"
         if "promotion" in data and "promotions" not in data and not site["promotions"]:
             site["promotions"] = legacy_promotion_items(site["promotion"])
             if "promotion_enabled" not in data:
                 site["promotion_enabled"] = bool(site["promotions"])
         validate_plan_content(row, site)
+        if row["template"] == "products" and site["booking_enabled"]:
+            raise HTTPException(400, "Booking is not available for product sites")
+        if row["template"] == "services" and site["booking_enabled"] and site["menu_source"] != "items":
+            raise HTTPException(400, "Appointments require listed services")
         validate_promotions(site, user["site_id"])
         validate_careers(site, user["site_id"])
         if site["career_style"] not in ("cards", "list", "poster") or not isinstance(site["career_poster_url"], str) or (site["career_poster_url"] and (not UPLOAD_URL_RE.fullmatch(site["career_poster_url"]) or not site["career_poster_url"].startswith(f"/uploads/{user['site_id']}/"))):
@@ -815,6 +1302,8 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
         if not isinstance(site["contact_email"], str) or (site["contact_email"] and (len(site["contact_email"]) > 254 or not re.fullmatch(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}", site["contact_email"]))):
             raise HTTPException(400, "Invalid preview contact email")
         validate_social_links(site)
+        if not isinstance(site["booking_whatsapp"], str) or (site["booking_whatsapp"] and not re.fullmatch(r"[1-9][0-9]{7,14}", site["booking_whatsapp"])):
+            raise HTTPException(400, "Enter a WhatsApp number in international format without + or spaces")
         if site["theme"] not in ("warm", "modern", "bold", "custom") or any(
             not isinstance(site[key], str) or not COLOR_RE.fullmatch(site[key])
             for key in ("brand_color", "background_color")
@@ -824,6 +1313,8 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
             raise HTTPException(400, "Invalid preview surfaces")
         if site["hero_background_mode"] not in ("solid", "gradient"):
             raise HTTPException(400, "Invalid preview hero background mode")
+        if site["hero_size"] not in ("", "wide", "card"):
+            raise HTTPException(400, "Invalid preview main section size")
         if site["custom_font"] not in ("classic", "modern"):
             raise HTTPException(400, "Invalid preview custom font")
         if not isinstance(site["accent_matches_hero"], bool):
@@ -838,13 +1329,27 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
             raise HTTPException(400, "Invalid preview menu flip effect")
         if site["menu_source"] not in ("items", "upload") or not isinstance(site["menu_pages"], list) or len(site["menu_pages"]) > 40 or any(not isinstance(url, str) or not UPLOAD_URL_RE.fullmatch(url) or not url.startswith(f"/uploads/{user['site_id']}/") for url in site["menu_pages"]):
             raise HTTPException(400, "Invalid preview menu pages")
+        if not isinstance(site["menu_has_cover"], bool):
+            raise HTTPException(400, "Invalid preview menu cover setting")
         if site["menu_orientation"] not in ("", "portrait", "landscape") or (site["menu_source"] == "upload" and site["menu_orientation"] == "landscape" and site["menu_style"] == "flip"):
             raise HTTPException(400, "Invalid preview menu orientation")
         if site["menu_style"] not in ("list", "flip", "category", "single") or (site["menu_style"] == "single" and site["menu_source"] != "upload"):
             raise HTTPException(400, "Invalid preview menu style")
         if not isinstance(site["menu_source_selected"], bool):
             raise HTTPException(400, "Invalid preview menu source selection")
-        site["name"] = site.get("business_name") or row["name"]
+        if mode == "template":
+            site["template_building"] = True
+            site.update({
+                "name": "Example Business" if row["template"] != "fnb" else "Example Restaurant", "business_name": "", "description": "",
+                "phone": "", "contact_email": "", "logo_url": "", "hero_url": "",
+                "about": {"title": "", "description": "", "image_url": ""},
+                "promotions": [], "menu": [], "menu_pages": [], "locations": [], "careers": [],
+                "career_poster_url": "", "social_links": {}, "booking_notice_days": 0,
+            })
+            site["preview_kind"] = "Template example"
+        else:
+            site["name"] = site.get("business_name") or row["name"]
+            site["preview_kind"] = "Website preview"
         return render_site(request, row, site_override=site, is_preview=True)
 
     @app.get("/s/{slug}", response_class=HTMLResponse)

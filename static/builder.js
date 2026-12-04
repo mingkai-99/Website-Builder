@@ -4,14 +4,21 @@ let site=null;
 let previewTimer=null;
 let previewVersion=0;
 let previewSchemaMismatchSince=0;
-let currentPanel='theme';
+let lastPreviewMode=null;
+let currentPanel='header';
 let themePreviewTarget='home';
 let currentStage='template';
 let saveChain=Promise.resolve();
 let savedDraftJson='';
 let loaded=false;
 let allowLeave=false;
-const templatePanels=['theme','header','hero','about-style','promotion-style','style','location-style','booking-style','career-style','footer'];
+const templatePanels=['header','hero','about-style','promotion-style','style','location-style','booking-style','career-style','footer','theme'];
+const progressKeys=['header','hero','about','promotion','menu','location','booking','career','footer','theme'];
+const industry=window.SITE_INDUSTRY||'fnb';
+const catalogItem=industry==='products'?'product':industry==='services'?'service':'dish';
+const catalogTitle=industry==='products'?'Products':industry==='services'?'Services':'Menu';
+function templateChosen(key){return Boolean(site.template_progress?.[key]);}
+function chooseTemplate(key){site.template_progress??=Object.fromEntries(progressKeys.map(step=>[step,true]));site.template_progress[key]=true;}
 const infoPanels=['content','hero-content','about','promotion','menu','locations','reservation','careers','footer-content'];
 let activePreviewFrame=$('live-preview-frame');
 let nextPreviewFrame=$('next-preview-frame');
@@ -26,7 +33,14 @@ function scrollToOptionSettings(id){
   const container=mobile?window:editor;
   const choice=target.previousElementSibling;
   const scrollTarget=choice?.matches('button')?choice:target;
-  const offset=scrollTarget.getBoundingClientRect().top-(mobile?0:editor.getBoundingClientRect().top)-12;
+  const viewTop=mobile?0:editor.getBoundingClientRect().top;
+  const savebarTop=document.querySelector('.savebar')?.getBoundingClientRect().top??window.innerHeight;
+  const viewHeight=mobile?Math.min(window.innerHeight,savebarTop):Math.min(editor.clientHeight,savebarTop-editor.getBoundingClientRect().top);
+  const blockTop=scrollTarget.getBoundingClientRect().top-viewTop;
+  const blockBottom=target.getBoundingClientRect().bottom-viewTop;
+  // Put the chosen option at the top when it fits. With no spare space below the panel the browser stops at the end of the content, so the option and its settings are still fully visible, never cut off.
+  const fits=blockBottom-blockTop+24<=viewHeight;
+  const offset=fits?blockTop-12:Math.min(blockTop-12,blockBottom-viewHeight+12);
   container.scrollTo({top:(mobile?window.scrollY:editor.scrollTop)+offset,behavior});
 }
 function showPanel(name){
@@ -36,25 +50,58 @@ function showPanel(name){
   document.body.classList.toggle('builder-info-step',currentStage==='info');
   document.querySelectorAll('.steps button').forEach(button=>button.classList.toggle('active',button.dataset.panel===name));
   document.querySelectorAll('.info-steps button').forEach(button=>button.classList.toggle('active',button.dataset.panel===name));
-  document.querySelectorAll('.builder-panel').forEach(panel=>panel.hidden=panel.id!=='panel-'+name);
+  const showUrlSettings=name==='publish'&&currentStage==='publish'&&document.body.dataset.plan==='premium';
+  document.querySelectorAll('.builder-panel').forEach(panel=>panel.hidden=panel.id!=='panel-'+name&&!(showUrlSettings&&panel.id==='panel-settings'));
   if(name==='publish')updatePublishStatus();
-  updatePreviewScale();
+  if(!document.querySelector('.builder-preview').hidden)updatePreviewScale();
   if(name==='bookings')loadBookings();
-  focusPreview();
+  if(!document.querySelector('.builder-preview').hidden)focusPreview();
 }
 document.querySelectorAll('.steps button').forEach(button=>button.onclick=()=>showPanel(button.dataset.panel));
 document.querySelectorAll('.info-steps button').forEach(button=>button.onclick=()=>showPanel(button.dataset.panel));
+function previewPresentation(stage){
+  return {visible:stage==='template'||stage==='info',mode:stage==='template'?'template':'info',docked:stage==='info'};
+}
+function setPreviewPresentation(){
+  const view=previewPresentation(currentStage);
+  const preview=document.querySelector('.builder-preview');
+  preview.hidden=!view.visible;
+  document.body.classList.toggle('builder-preview-hidden',!view.visible);
+  preview.classList.toggle('docked-preview',view.docked);
+  document.body.classList.toggle('info-preview-open',view.docked);
+  $('preview-heading').textContent=view.mode==='template'?'Template example':'Your website preview';
+  $('preview-description').textContent=view.mode==='template'?'Example content shows your design choices. Website info does not appear here.':'Updates as you edit, including uploaded images. Save and publish when you are ready.';
+  $('open-preview-tab').hidden=!view.docked;
+  if(view.visible&&lastPreviewMode!==view.mode){
+    for(const frame of [activePreviewFrame,nextPreviewFrame]){frame.classList.remove('active');frame.setAttribute('aria-hidden','true');frame.tabIndex=-1;}
+    $('preview-status').textContent=view.mode==='template'?'Preparing template example...':'Preparing your website preview...';
+  }
+  if(view.visible)updatePreviewScale();
+}
+function savedTemplateComplete(){return Boolean(site&&site.template_complete);}
+const lockedStages=['info','publish'];
+function updateInfoGate(){const locked=!savedTemplateComplete();lockedStages.forEach(stage=>{const button=document.querySelector('[data-stage="'+stage+'"]');if(!button)return;button.classList.toggle('locked',locked);button.setAttribute('aria-disabled',locked?'true':'false');button.title=locked?'Finish and save your website template first.':'';});}
 function showStage(stage){
+  if(lockedStages.includes(stage)&&!savedTemplateComplete()){message('Finish your website template and select Save before continuing.',false);stage='template';}
   currentStage=stage;
+  previewVersion++;
+  clearTimeout(previewTimer);
   document.querySelectorAll('[data-stage]').forEach(button=>button.classList.toggle('active',button.dataset.stage===stage));
   document.querySelector('.steps').hidden=stage!=='template';
   document.querySelector('.info-steps').hidden=stage!=='info';
-  const details={template:['WEBSITE TEMPLATE','Choose the visual design for your website.'],info:['WEBSITE INFO','Add the details customers will see.'],domain:['URL / DNS RECORD','Choose where customers will find your website.'],publish:['PUBLISH','Review and publish your saved draft.'],bookings:['BOOKING REQUESTS','Manage requests from your customers.']};
+  const premium=document.body.dataset.plan==='premium';
+  const details={template:['WEBSITE TEMPLATE','Choose the visual design for your website.'],info:['WEBSITE INFO','Add the details customers will see.'],publish:premium?['URL & WEBSITE STATUS','Set your website address and publish your website.']:['WEBSITE STATUS','Finish your website, send it for review, and publish later updates.'],bookings:[industry==='services'?'APPOINTMENT REQUESTS':'BOOKING REQUESTS','Manage requests from your customers.']};
   $('stage-eyebrow').textContent=details[stage][0];
   $('stage-description').textContent=details[stage][1];
-  $('site-title').textContent=stage==='template'?(site?.name||'Site builder'):details[stage][0].toLowerCase().replace(/^./,c=>c.toUpperCase());
-  $('save').hidden=stage==='bookings'&&!hasUnsavedChanges();
-  showPanel(({template:'theme',info:'content',domain:'settings',publish:'publish',bookings:'bookings'})[stage]);
+  $('site-title').textContent=details[stage][0].toLowerCase().replace(/^./,c=>c.toUpperCase());
+  const saveLabels={template:'Save template',info:'Save info',publish:'Save changes'};
+  $('save').textContent=saveLabels[stage]||'Save';
+  $('save').hidden=(stage==='publish'&&!premium)||(stage==='bookings'&&!hasUnsavedChanges());
+  $('discard-changes').hidden=stage!=='template';
+  $('reset-draft').hidden=stage!=='template';
+  setPreviewPresentation();
+  showPanel(({template:'header',info:'content',publish:'publish',bookings:'bookings'})[stage]);
+  if(previewPresentation(stage).visible)queuePreview();
 }
 document.querySelectorAll('[data-stage]').forEach(button=>button.onclick=()=>showStage(button.dataset.stage));
 function renderMenuChoiceImages(){
@@ -70,19 +117,19 @@ function renderMenuChoiceImages(){
     if(style==='list'){
       const card=picture.closest('.style-card');
       const upload=site.menu_source==='upload';
-      image.alt=upload?'Example of uploaded menu pages shown one after another':'Example of dishes shown as one scrolling list';
+      image.alt=upload?'Example of uploaded '+catalogTitle.toLowerCase()+' pages shown one after another':'Example of '+(industry==='fnb'?'dishes':catalogTitle.toLowerCase())+' shown as one scrolling list';
       card.querySelector('strong').textContent=upload?'Scrolling pages':'List';
-      card.querySelector('span').textContent=upload?'Uploaded menu pages shown one after another.':'Everything on one scrolling page.';
+      card.querySelector('span').textContent=upload?'Uploaded '+catalogTitle.toLowerCase()+' pages shown one after another.':'Everything on one scrolling page.';
     }
   }
 }
 function renderStyle(){
-  document.querySelectorAll('.visual-choice-card[data-theme]').forEach(card=>{const active=card.dataset.theme===site.theme;card.classList.toggle('active',active);card.setAttribute('aria-pressed',active?'true':'false');});
+  document.querySelectorAll('.visual-choice-card[data-theme]').forEach(card=>{const active=templateChosen('theme')&&card.dataset.theme===site.theme;card.classList.toggle('active',active);card.setAttribute('aria-pressed',active?'true':'false');});
   const customThemeCard=document.querySelector('.visual-choice-card[data-theme="custom"]');
   customThemeCard.setAttribute('aria-controls','custom-color-controls');
   customThemeCard.setAttribute('aria-expanded',site.theme==='custom'?'true':'false');
   customThemeCard.after($('custom-color-controls'));
-  $('custom-color-controls').hidden=site.theme!=='custom';
+  $('custom-color-controls').hidden=site.theme!=='custom'||!templateChosen('theme');
   const heroUsesColor=site.hero_layout==='type';
   $('hero-theme-group').hidden=!heroUsesColor;
   $('accent-match-hero-row').hidden=!heroUsesColor;
@@ -131,26 +178,31 @@ function renderStyle(){
   $('page-background-image-field').hidden=!site.background_image_url;
   if(site.background_image_url)$('page-background-preview').src=site.background_image_url;
   else $('page-background-preview').removeAttribute('src');
-  document.querySelectorAll('.visual-choice-card[data-hero-layout]').forEach(card=>{const active=card.dataset.heroLayout===site.hero_layout;card.classList.toggle('active',active);card.setAttribute('aria-pressed',active?'true':'false');});
+  const sizeSettings=$('hero-size-settings');
+  document.querySelector('.visual-choice-card[data-hero-layout="'+site.hero_layout+'"]').after(sizeSettings);
+  sizeSettings.hidden=!templateChosen('hero');
+  document.querySelector('[name="hero-size"][value="'+(site.hero_size||(site.hero_layout==='full'?'wide':'card'))+'"]').checked=true;
+  document.querySelectorAll('.visual-choice-card[data-hero-layout]').forEach(card=>{const active=templateChosen('hero')&&card.dataset.heroLayout===site.hero_layout;card.classList.toggle('active',active);card.setAttribute('aria-pressed',active?'true':'false');});
   renderMenuChoiceImages();
-  document.querySelectorAll('.style-card').forEach(card=>{card.hidden=site.menu_source==='upload'?(card.dataset.style==='category'||(site.menu_orientation==='landscape'&&card.dataset.style==='flip')):['flip','single'].includes(card.dataset.style);const active=card.dataset.style===site.menu_style;card.classList.toggle('active',active);card.setAttribute('aria-pressed',active?'true':'false');if(site.menu_source==='upload'){card.removeAttribute('aria-controls');card.removeAttribute('aria-expanded');}else{card.setAttribute('aria-controls','menu-layout-settings');card.setAttribute('aria-expanded',active?'true':'false');}if(active)card.after($('menu-layout-settings'));});
+  document.querySelectorAll('.style-card').forEach(card=>{card.hidden=site.menu_source==='upload'?(card.dataset.style==='category'||(site.menu_orientation==='landscape'&&card.dataset.style==='flip')):['flip','single'].includes(card.dataset.style);const active=templateChosen('menu')&&card.dataset.style===site.menu_style;card.classList.toggle('active',active);card.setAttribute('aria-pressed',active?'true':'false');if(site.menu_source==='upload'){card.removeAttribute('aria-controls');card.removeAttribute('aria-expanded');}else{card.setAttribute('aria-controls','menu-layout-settings');card.setAttribute('aria-expanded',active?'true':'false');}if(active)card.after($('menu-layout-settings'));});
   document.querySelector('#panel-style .style-grid').classList.add('menu-two-options');
   $('menu-orientation-choice').hidden=!site.menu_source_selected||site.menu_source!=='upload';
   document.querySelectorAll('[name="menu-orientation"]').forEach(input=>{input.checked=site.menu_source==='upload'&&input.value===site.menu_orientation;});
   $('menu-layout-choices').hidden=!site.menu_source_selected||(site.menu_source==='upload'&&!site.menu_orientation);
   document.querySelectorAll('[name="menu-source"]').forEach(input=>{input.checked=site.menu_source_selected&&input.value===site.menu_source;});
-  document.querySelectorAll('.header-card').forEach(card=>{const active=card.dataset.header===site.header_style;card.classList.toggle('active',active);card.setAttribute('aria-pressed',active?'true':'false');card.setAttribute('aria-controls','navigation-settings');card.setAttribute('aria-expanded',active?'true':'false');if(active)card.after($('navigation-settings'));});
-  document.querySelectorAll('.location-style-card').forEach(card=>{const active=card.dataset.locationStyle===site.location_style;card.classList.toggle('active',active);card.setAttribute('aria-pressed',active?'true':'false');});
-  document.querySelectorAll('.footer-style-card').forEach(card=>{const active=card.dataset.footerStyle===site.footer_style;card.classList.toggle('active',active);card.setAttribute('aria-pressed',active?'true':'false');});
-  document.querySelectorAll('.feature-style-card[data-about-style]').forEach(card=>{const active=card.dataset.aboutStyle===site.about_style;card.classList.toggle('active',active);card.setAttribute('aria-pressed',active?'true':'false');});
-  document.querySelectorAll('.feature-style-card[data-promotion-style]').forEach(card=>{const active=card.dataset.promotionStyle===site.promotion_style;card.classList.toggle('active',active);card.setAttribute('aria-pressed',active?'true':'false');});
-  document.querySelectorAll('.feature-style-card[data-booking-style]').forEach(card=>{const active=card.dataset.bookingStyle===site.booking_style;card.classList.toggle('active',active);card.setAttribute('aria-pressed',active?'true':'false');});
-  document.querySelectorAll('.feature-style-card[data-career-style]').forEach(card=>{const active=card.dataset.careerStyle===site.career_style;card.classList.toggle('active',active);card.setAttribute('aria-pressed',active?'true':'false');});
-  document.querySelector('[name="booking-enabled-choice"][value="'+(site.booking_enabled?'yes':'no')+'"]').checked=true;
+  document.querySelectorAll('.header-card').forEach(card=>{const active=templateChosen('header')&&card.dataset.header===site.header_style;card.classList.toggle('active',active);card.setAttribute('aria-pressed',active?'true':'false');card.setAttribute('aria-controls','navigation-settings');card.setAttribute('aria-expanded',active?'true':'false');if(active)card.after($('navigation-settings'));});
+  $('navigation-settings').hidden=!templateChosen('header');
+  document.querySelectorAll('.location-style-card').forEach(card=>{const active=templateChosen('location')&&card.dataset.locationStyle===site.location_style;card.classList.toggle('active',active);card.setAttribute('aria-pressed',active?'true':'false');});
+  document.querySelectorAll('.footer-style-card').forEach(card=>{const active=templateChosen('footer')&&card.dataset.footerStyle===site.footer_style;card.classList.toggle('active',active);card.setAttribute('aria-pressed',active?'true':'false');});
+  document.querySelectorAll('.feature-style-card[data-about-style]').forEach(card=>{const active=templateChosen('about')&&card.dataset.aboutStyle===site.about_style;card.classList.toggle('active',active);card.setAttribute('aria-pressed',active?'true':'false');});
+  document.querySelectorAll('.feature-style-card[data-promotion-style]').forEach(card=>{const active=templateChosen('promotion')&&card.dataset.promotionStyle===site.promotion_style;card.classList.toggle('active',active);card.setAttribute('aria-pressed',active?'true':'false');});
+  document.querySelectorAll('.feature-style-card[data-booking-style]').forEach(card=>{const active=templateChosen('booking')&&card.dataset.bookingStyle===site.booking_style;card.classList.toggle('active',active);card.setAttribute('aria-pressed',active?'true':'false');});
+  document.querySelectorAll('.feature-style-card[data-career-style]').forEach(card=>{const active=templateChosen('career')&&card.dataset.careerStyle===site.career_style;card.classList.toggle('active',active);card.setAttribute('aria-pressed',active?'true':'false');});
+  document.querySelectorAll('[name="booking-enabled-choice"]').forEach(input=>input.checked=input.value===(site.booking_enabled?'yes':'no'));
   $('booking-notice-days').value=site.booking_notice_days??0;
-  document.querySelector('[name="career-enabled-choice"][value="'+(site.career_enabled?'yes':'no')+'"]').checked=true;
-  document.querySelector('[name="about-enabled-choice"][value="'+(site.about_enabled?'yes':'no')+'"]').checked=true;
-  document.querySelector('[name="promotion-enabled-choice"][value="'+(site.promotion_enabled?'yes':'no')+'"]').checked=true;
+  document.querySelectorAll('[name="career-enabled-choice"]').forEach(input=>input.checked=input.value===(site.career_enabled?'yes':'no'));
+  document.querySelectorAll('[name="about-enabled-choice"]').forEach(input=>input.checked=input.value===(site.about_enabled?'yes':'no'));
+  document.querySelectorAll('[name="promotion-enabled-choice"]').forEach(input=>input.checked=input.value===(site.promotion_enabled?'yes':'no'));
   $('about-style-options').hidden=!site.about_enabled;
   $('about-disabled-note').hidden=site.about_enabled;
   $('promotion-style-options').hidden=!site.promotion_enabled;
@@ -163,15 +215,15 @@ function renderStyle(){
   const uploadMenu=site.menu_source==='upload';
   $('menu-layout-settings').hidden=!site.menu_source_selected||uploadMenu;
   $('menu-layout-settings').querySelector('.settings-row').hidden=uploadMenu;
-  $('menu-layout-settings').querySelector('p.muted').textContent='Hover over a dish in the preview to try the effect. On phones, the menu adjusts to one column for readability.';
+  $('menu-layout-settings').querySelector('p.muted').textContent='Hover over an item in the preview to try the effect. On phones, the layout adjusts to one column for readability.';
   $('grid-label').hidden=uploadMenu;
   $('menu-hover-effect').value=site.menu_hover_effect;
   $('menu-hover-effect').closest('label').hidden=uploadMenu;
 }
-document.querySelectorAll('.style-card').forEach(card=>card.onclick=()=>{site.menu_style=card.dataset.style;renderStyle();scrollToOptionSettings('menu-layout-settings');message('Menu layout changed. Select Save now to keep this change.');queuePreview();});
+document.querySelectorAll('.style-card').forEach(card=>card.onclick=()=>{site.menu_style=card.dataset.style;chooseTemplate('menu');renderStyle();renderMenuPages();scrollToOptionSettings('menu-layout-settings');message(catalogTitle+' layout changed. Select Save to keep this change.');queuePreview();});
 $('hide-photos').onchange=event=>{site.show_photos=!event.target.checked;renderMenuChoiceImages();queuePreview();};
 $('menu-hover-effect').onchange=event=>{site.menu_hover_effect=event.target.value;queuePreview();};
-document.querySelectorAll('.visual-choice-card[data-theme]').forEach(card=>card.onclick=()=>{site.theme=card.dataset.theme;renderStyle();if(site.theme==='custom')scrollToOptionSettings('custom-color-controls');message('Theme changed. Select Save now to keep this change.');queuePreview();});
+document.querySelectorAll('.visual-choice-card[data-theme]').forEach(card=>card.onclick=()=>{site.theme=card.dataset.theme;chooseTemplate('theme');renderStyle();if(site.theme==='custom')scrollToOptionSettings('custom-color-controls');message('Theme changed. Select Save to keep this change.');queuePreview();});
 function revealThemePreview(key){
   themePreviewTarget=key.startsWith('location_')?'locations':key.startsWith('menu_')?'menu':key.startsWith('promotion_')?'promotions':key.startsWith('career_')?'careers':key.startsWith('footer_')?'footer':['nav_color','nav_opacity','sidebar_color','sidebar_opacity'].includes(key)?'navigation':['brand_color','hero_color','hero_background_mode','custom_font'].includes(key)?'home':site.about_enabled?'about':'menu';
   if(currentPanel==='theme')focusPreview();
@@ -202,34 +254,105 @@ for(const [id,key] of [['card-opacity','card_opacity'],['menu-card-opacity','men
 document.querySelectorAll('[name="page-background-mode"]').forEach(input=>input.onchange=()=>{site.page_background_mode=input.value;revealThemePreview('background_color');renderStyle();queuePreview();});
 $('background-overlay').onfocus=()=>revealThemePreview('background_color');
 $('background-overlay').oninput=event=>{site.background_overlay=100-Number(event.target.value);$('background-overlay-value').value=event.target.value+'%';revealThemePreview('background_color');queuePreview();};
-document.querySelectorAll('.visual-choice-card[data-hero-layout]').forEach(card=>card.onclick=()=>{site.hero_layout=card.dataset.heroLayout;renderStyle();message('Main layout changed. Select Save now to keep this change.');queuePreview();});
-document.querySelectorAll('.header-card').forEach(card=>card.onclick=()=>{site.header_style=card.dataset.header;renderStyle();scrollToOptionSettings('navigation-settings');message('Header layout changed. Select Save now to keep this change.');queuePreview();});
-document.querySelectorAll('.location-style-card').forEach(card=>card.onclick=()=>{site.location_style=card.dataset.locationStyle;renderStyle();message('Location layout changed. Select Save now to keep this change.');queuePreview();});
-document.querySelectorAll('.footer-style-card').forEach(card=>card.onclick=()=>{site.footer_style=card.dataset.footerStyle;renderStyle();message('Footer layout changed. Select Save now to keep this change.');queuePreview();});
-document.querySelectorAll('.feature-style-card[data-booking-style]').forEach(card=>card.onclick=()=>{site.booking_style=card.dataset.bookingStyle;renderStyle();message('Booking layout changed. Select Save now to keep this change.');queuePreview();});
-document.querySelectorAll('.feature-style-card[data-career-style]').forEach(card=>card.onclick=()=>{collectCareers();site.career_style=card.dataset.careerStyle;renderStyle();renderCareers();message('Careers layout changed. Select Save now to keep this change.');queuePreview();});
-document.querySelectorAll('.feature-style-card[data-about-style]').forEach(card=>card.onclick=()=>{site.about_style=card.dataset.aboutStyle;renderStyle();queuePreview();});
-document.querySelectorAll('.feature-style-card[data-promotion-style]').forEach(card=>card.onclick=()=>{site.promotion_style=card.dataset.promotionStyle;renderStyle();queuePreview();});
-document.querySelectorAll('[name="about-enabled-choice"]').forEach(input=>input.onchange=()=>{site.about_enabled=input.value==='yes';renderStyle();queuePreview();});
-document.querySelectorAll('[name="promotion-enabled-choice"]').forEach(input=>input.onchange=()=>{site.promotion_enabled=input.value==='yes';renderStyle();queuePreview();});
-document.querySelectorAll('[name="booking-enabled-choice"]').forEach(input=>input.onchange=()=>{site.booking_enabled=input.value==='yes';renderStyle();message('Booking visibility changed. Select Save now to keep this change.');queuePreview();});
-$('booking-notice-days').onchange=event=>{const input=event.target;if(!input.checkValidity()||input.value===''){input.reportValidity();return;}site.booking_notice_days=Number(input.value);message('Preferred booking notice changed. Select Save now to keep this change.');queuePreview();};
-document.querySelectorAll('[name="career-enabled-choice"]').forEach(input=>input.onchange=()=>{site.career_enabled=input.value==='yes';renderStyle();message('Careers visibility changed. Select Save now to keep this change.');queuePreview();});
-document.querySelectorAll('[name="navigation-mode"]').forEach(input=>input.onchange=()=>{site.navigation_mode=input.value;message('Navigation behavior changed. Select Save now to keep this change.');queuePreview();});
+document.querySelectorAll('[name="hero-size"]').forEach(input=>input.onchange=()=>{site.hero_size=input.value;message('Main section size changed. Select Save to keep this change.');queuePreview();});
+document.querySelectorAll('.visual-choice-card[data-hero-layout]').forEach(card=>card.onclick=()=>{site.hero_layout=card.dataset.heroLayout;chooseTemplate('hero');renderStyle();scrollToOptionSettings('hero-size-settings');message('Main layout changed. Select Save to keep this change.');queuePreview();});
+document.querySelectorAll('.header-card').forEach(card=>card.onclick=()=>{site.header_style=card.dataset.header;chooseTemplate('header');renderStyle();scrollToOptionSettings('navigation-settings');message('Header layout changed. Select Save to keep this change.');queuePreview();});
+document.querySelectorAll('.location-style-card').forEach(card=>card.onclick=()=>{site.location_style=card.dataset.locationStyle;chooseTemplate('location');renderStyle();message('Location layout changed. Select Save to keep this change.');queuePreview();});
+document.querySelectorAll('.footer-style-card').forEach(card=>card.onclick=()=>{site.footer_style=card.dataset.footerStyle;chooseTemplate('footer');renderStyle();message('Footer layout changed. Select Save to keep this change.');queuePreview();});
+document.querySelectorAll('.feature-style-card[data-booking-style]').forEach(card=>card.onclick=()=>{site.booking_style=card.dataset.bookingStyle;chooseTemplate('booking');renderStyle();message('Booking layout changed. Select Save to keep this change.');queuePreview();});
+document.querySelectorAll('.feature-style-card[data-career-style]').forEach(card=>card.onclick=()=>{collectCareers();site.career_style=card.dataset.careerStyle;chooseTemplate('career');renderStyle();renderCareers();message('Careers layout changed. Select Save to keep this change.');queuePreview();});
+document.querySelectorAll('.feature-style-card[data-about-style]').forEach(card=>card.onclick=()=>{site.about_style=card.dataset.aboutStyle;chooseTemplate('about');renderStyle();queuePreview();});
+document.querySelectorAll('.feature-style-card[data-promotion-style]').forEach(card=>card.onclick=()=>{site.promotion_style=card.dataset.promotionStyle;chooseTemplate('promotion');renderStyle();queuePreview();});
+document.querySelectorAll('[name="about-enabled-choice"]').forEach(input=>input.onchange=()=>{site.about_enabled=input.value==='yes';site.template_progress.about=!site.about_enabled;renderStyle();queuePreview();});
+document.querySelectorAll('[name="promotion-enabled-choice"]').forEach(input=>input.onchange=()=>{site.promotion_enabled=input.value==='yes';site.template_progress.promotion=!site.promotion_enabled;renderStyle();queuePreview();});
+document.querySelectorAll('[name="booking-enabled-choice"]').forEach(input=>input.onchange=()=>{site.booking_enabled=input.value==='yes';site.template_progress.booking=!site.booking_enabled;renderStyle();message('Booking visibility changed. Select Save to keep this change.');queuePreview();});
+$('booking-notice-days').onchange=event=>{const input=event.target;if(!input.checkValidity()||input.value===''){input.reportValidity();return;}site.booking_notice_days=Number(input.value);message('Preferred booking notice changed. Select Save to keep this change.');queuePreview();};
+document.querySelectorAll('[name="career-enabled-choice"]').forEach(input=>input.onchange=()=>{site.career_enabled=input.value==='yes';site.template_progress.career=!site.career_enabled;renderStyle();message('Careers visibility changed. Select Save to keep this change.');queuePreview();});
+document.querySelectorAll('[name="navigation-mode"]').forEach(input=>input.onchange=()=>{site.navigation_mode=input.value;message('Navigation behavior changed. Select Save to keep this change.');queuePreview();});
 function renderMenuPages(){
   $('menu-content-prompt').hidden=site.menu_source_selected;
   $('menu-item-editor').hidden=!site.menu_source_selected||site.menu_source!=='items';
   $('menu-upload-editor').hidden=!site.menu_source_selected||site.menu_source!=='upload';
-  $('menu-page-list').innerHTML=site.menu_pages.length?site.menu_pages.map((url,i)=>'<div class="menu-page-row"><img src="'+escapeHtml(url)+'" alt="Menu page '+(i+1)+'"><span>Page '+(i+1)+'</span><button type="button" data-move="up" data-index="'+i+'" '+(i?'':'disabled')+'>↑</button><button type="button" data-move="down" data-index="'+i+'" '+(i<site.menu_pages.length-1?'':'disabled')+'>↓</button><button type="button" data-move="remove" data-index="'+i+'">Remove page</button></div>').join(''):'<p class="muted">No pages uploaded yet.</p>';
+  const coverEnabled=site.menu_source==='upload'&&site.menu_style==='flip'&&site.menu_has_cover;
+  $('menu-has-cover-option').hidden=site.menu_source!=='upload'||site.menu_style!=='flip'||site.menu_orientation!=='portrait';
+  $('menu-has-cover').checked=Boolean(site.menu_has_cover);
+  $('menu-page-list').innerHTML=site.menu_pages.length?site.menu_pages.map((url,i)=>{const label=coverEnabled&&i===0?'Cover':'Page '+(i+(coverEnabled?0:1));return '<div class="menu-page-row"><img src="'+escapeHtml(url)+'" alt="'+label+'"><span>'+label+'</span><button type="button" data-move="up" data-index="'+i+'" '+(i?'':'disabled')+'>↑</button><button type="button" data-move="down" data-index="'+i+'" '+(i<site.menu_pages.length-1?'':'disabled')+'>↓</button><button type="button" data-move="remove" data-index="'+i+'">Remove page</button></div>';}).join(''):'<p class="muted">No pages uploaded yet.</p>';
   $('menu-page-list').querySelectorAll('button').forEach(button=>button.onclick=()=>{const i=Number(button.dataset.index);if(button.dataset.move==='remove')site.menu_pages.splice(i,1);else{const j=i+(button.dataset.move==='up'?-1:1);[site.menu_pages[i],site.menu_pages[j]]=[site.menu_pages[j],site.menu_pages[i]];}renderMenuPages();queuePreview();});
 }
-function renderItems(){
-  $('menu-items').innerHTML=site.menu.length?site.menu.map((item,i)=>'<div class="panel edit-card" data-index="'+i+'"><div class="section-head"><h3>Dish '+(i+1)+'</h3><button class="text-button remove-menu" type="button" data-index="'+i+'">Remove dish</button></div><div class="form-grid"><label>Name<input data-field="name" value="'+escapeHtml(item.name)+'"></label><label>Price<input data-field="price" value="'+escapeHtml(item.price)+'" placeholder="RM 16"></label><label>Category<input data-field="category" value="'+escapeHtml(item.category)+'" placeholder="Mains"></label><label>Description<input data-field="description" value="'+escapeHtml(item.description)+'"></label><label>Picture<input class="dish-file" type="file" accept="image/png,image/jpeg,image/webp"></label>'+(item.image_url?'<div class="uploaded-image"><img class="image-preview" src="'+escapeHtml(item.image_url)+'" alt="Dish picture"><button class="text-button remove-dish-image" type="button">Remove picture</button></div>':'')+'</div></div>').join(''):'<div class="panel empty-state">No dishes yet. Add your first menu item.</div>';
-  document.querySelectorAll('.remove-menu').forEach(b=>b.onclick=()=>{collectItems();site.menu.splice(Number(b.dataset.index),1);renderItems();queuePreview();});
-  document.querySelectorAll('.remove-dish-image').forEach(button=>button.onclick=()=>{collectItems();site.menu[Number(button.closest('.edit-card').dataset.index)].image_url='';renderItems();queuePreview();});
-  document.querySelectorAll('.dish-file').forEach(input=>input.onchange=async()=>{const i=Number(input.closest('.edit-card').dataset.index);try{const url=await upload(input.files[0]);collectItems();site.menu[i].image_url=url;renderItems();message('Picture uploaded. Select Save now to keep this change.');queuePreview();}catch(e){message(e.message,false);}});
+$('menu-has-cover').onchange=event=>{site.menu_has_cover=event.target.checked;renderMenuPages();queuePreview();};
+function dishRow(item,i){
+  const picture=item.image_url?'<img class="dish-list-thumb" src="'+escapeHtml(item.image_url)+'" alt="">':'<span class="dish-list-thumb dish-thumb-empty" aria-hidden="true">No photo</span>';
+  const title=escapeHtml(item.name||'Untitled '+catalogItem);
+  const details=[item.category,item.duration,item.price].filter(Boolean).map(escapeHtml).join(' · ');
+  return '<div class="dish-list-row" data-index="'+i+'">'+picture+'<div class="dish-list-details"><strong>'+title+'</strong><small>'+details+'</small>'+(item.description?'<p>'+escapeHtml(item.description)+'</p>':'')+'</div><div class="dish-row-actions"><button class="secondary edit-menu" type="button" data-index="'+i+'">Edit</button><button class="text-button remove-menu" type="button" data-index="'+i+'">Remove</button></div></div>';
 }
-function collectItems(){document.querySelectorAll('#menu-items .edit-card').forEach(card=>{const item=site.menu[Number(card.dataset.index)];card.querySelectorAll('[data-field]').forEach(input=>item[input.dataset.field]=input.value);});}
+function renderItems(){
+  $('menu-items').innerHTML=site.menu.length?site.menu.map(dishRow).join(''):'<div class="panel empty-state">No '+(industry==='fnb'?'dishes':industry==='products'?'products':'services')+' yet. Add your first '+catalogItem+'.</div>';
+  $('add-menu').disabled=site.menu.length>=200;
+  $('menu-items').querySelectorAll('.edit-menu').forEach(button=>button.onclick=()=>openDishDialog(Number(button.dataset.index)));
+  $('menu-items').querySelectorAll('.remove-menu').forEach(button=>button.onclick=()=>{site.menu.splice(Number(button.dataset.index),1);renderItems();queuePreview();message('Item removed from draft. Select Save to keep this change.');});
+}
+let dishEditIndex=null;
+let dishImageUrl='';
+let dishObjectUrl='';
+let dishDialogBusy=false;
+function renderDishDialogImage(){
+  const src=dishObjectUrl||dishImageUrl;
+  $('dish-image-field').hidden=!src;
+  if(src)$('dish-image-preview').src=src;
+  else $('dish-image-preview').removeAttribute('src');
+}
+function openDishDialog(index=null){
+  if($('dish-dialog').open)return;
+  if(index===null&&site.menu.length>=200)return;
+  const item=index===null?{name:'',price:'',category:industry==='fnb'?'Mains':'',description:'',duration:'',image_url:''}:site.menu[index];
+  dishEditIndex=index;
+  dishImageUrl=item.image_url||'';
+  $('dish-form').reset();
+  $('dish-name').value=item.name;
+  $('dish-price').value=item.price;
+  $('dish-category').value=item.category;
+  $('dish-description').value=item.description;
+  if(industry==='services')$('dish-duration').value=item.duration||'';
+  $('dish-dialog-title').textContent=(index===null?'Add ':'Edit ')+catalogItem;
+  $('dish-dialog-help').textContent=(index===null?'Add a ':'Update this ')+catalogItem+' in your draft. Select Save afterward to keep the change.';
+  $('dish-dialog-save').textContent=index===null?'Add to draft':'Update draft';
+  $('dish-dialog-status').hidden=true;
+  renderDishDialogImage();
+  $('dish-dialog').showModal();
+  $('dish-name').focus();
+}
+$('dish-dialog-close').onclick=()=>$('dish-dialog').close();
+$('dish-dialog-cancel').onclick=()=>$('dish-dialog').close();
+$('dish-dialog').addEventListener('cancel',event=>{if(dishDialogBusy)event.preventDefault();});
+$('dish-dialog').addEventListener('close',()=>{if(dishObjectUrl)URL.revokeObjectURL(dishObjectUrl);dishObjectUrl='';dishEditIndex=null;});
+$('dish-picture').onchange=()=>{
+  if(dishObjectUrl)URL.revokeObjectURL(dishObjectUrl);
+  dishObjectUrl=$('dish-picture').files[0]?URL.createObjectURL($('dish-picture').files[0]):'';
+  renderDishDialogImage();
+};
+$('dish-remove-image').onclick=()=>{if(dishObjectUrl)URL.revokeObjectURL(dishObjectUrl);dishObjectUrl='';dishImageUrl='';$('dish-picture').value='';renderDishDialogImage();};
+$('dish-form').onsubmit=async event=>{
+  event.preventDefault();
+  if(dishDialogBusy||!$('dish-form').reportValidity())return;
+  dishDialogBusy=true;
+  $('dish-dialog-save').disabled=true;
+  $('dish-dialog-close').disabled=true;
+  $('dish-dialog-cancel').disabled=true;
+  try{
+    const wasEditing=dishEditIndex!==null;
+    const item={name:$('dish-name').value.trim(),price:$('dish-price').value.trim(),category:$('dish-category').value.trim(),description:$('dish-description').value.trim(),image_url:dishImageUrl};
+    if(industry==='services')item.duration=$('dish-duration').value.trim();
+    if($('dish-picture').files[0])item.image_url=await upload($('dish-picture').files[0]);
+    if(dishEditIndex===null)site.menu.push(item);
+    else site.menu[dishEditIndex]=item;
+    renderItems();
+    queuePreview();
+    message((wasEditing?'Item updated':'Item added')+' in draft. Select Save to keep this change.');
+    $('dish-dialog').close();
+  }catch(error){$('dish-dialog-status').textContent=error.message||'Could not save item.';$('dish-dialog-status').hidden=false;}
+  finally{dishDialogBusy=false;$('dish-dialog-save').disabled=false;$('dish-dialog-close').disabled=false;$('dish-dialog-cancel').disabled=false;}
+};
 function renderCareers(){
   $('career-role-editor').hidden=site.career_style==='poster';
   $('career-poster-editor').hidden=site.career_style!=='poster';
@@ -283,23 +406,23 @@ function renderSocialLinks(){
 }
 function collectDraft(){
   const draft=collectTemplateDraft();
-  collectItems();collectCareers();collectLocations();collectPromotions();
-  Object.assign(draft,{business_name:$('business-name').value,description:$('description').value,phone:$('phone').value,contact_email:$('contact-email').value.trim(),logo_url:site.logo_url,hero_url:site.hero_url,menu:site.menu,menu_source:site.menu_source,menu_pages:site.menu_pages,locations:site.locations,careers:site.careers,promotions:site.promotions,promotion:site.promotion,about:{title:$('about-title').value,description:$('about-description').value,image_url:site.about.image_url},social_links:collectSocialLinks(),custom_domain:$('custom-domain').value});
+  collectCareers();collectLocations();collectPromotions();
+  Object.assign(draft,{business_name:$('business-name').value,description:$('description').value,phone:$('phone').value,contact_email:$('contact-email').value.trim(),booking_whatsapp:$('booking-whatsapp').value.trim(),logo_url:site.logo_url,hero_url:site.hero_url,menu:site.menu,menu_source:site.menu_source,menu_pages:site.menu_pages,locations:site.locations,careers:site.careers,promotions:site.promotions,promotion:site.promotion,about:{title:$('about-title').value,description:$('about-description').value,image_url:site.about.image_url},social_links:collectSocialLinks(),custom_domain:$('custom-domain').value});
   site.business_name=draft.business_name;
   if(draft.business_name.trim())site.name=draft.business_name.trim();
   return draft;
 }
 function collectTemplateDraft(){
   Object.assign(site,{navigation_mode:document.querySelector('[name="navigation-mode"]:checked').value,show_photos:!$('hide-photos').checked,grid_columns:Number($('grid-columns').value),category_view:'tabs'});
-  const keys=['theme','brand_color','background_color','page_background_mode','background_image_url','background_overlay','card_color','card_opacity','menu_card_color','menu_card_opacity','location_card_color','location_card_opacity','promotion_card_color','promotion_card_opacity','career_card_color','career_card_opacity','nav_color','nav_opacity','sidebar_color','sidebar_opacity','footer_color','footer_opacity','hero_color','hero_background_mode','accent_matches_hero','custom_font','hero_layout','header_style','navigation_mode','menu_style','menu_source','menu_source_selected','menu_orientation','menu_pages','menu_hover_effect','menu_flip_effect','show_photos','grid_columns','flip_pages','category_view','location_style','footer_style','about_enabled','about_style','promotion_enabled','promotion_style','booking_enabled','booking_style','booking_notice_days','career_enabled','career_style','career_poster_url'];
+  const keys=['info_saved','theme','brand_color','background_color','page_background_mode','background_image_url','background_overlay','card_color','card_opacity','menu_card_color','menu_card_opacity','location_card_color','location_card_opacity','promotion_card_color','promotion_card_opacity','career_card_color','career_card_opacity','nav_color','nav_opacity','sidebar_color','sidebar_opacity','footer_color','footer_opacity','hero_color','hero_background_mode','accent_matches_hero','custom_font','hero_layout','hero_size','header_style','navigation_mode','menu_style','menu_source','menu_source_selected','menu_orientation','menu_pages','menu_has_cover','menu_hover_effect','menu_flip_effect','show_photos','grid_columns','flip_pages','category_view','location_style','footer_style','about_enabled','about_style','promotion_enabled','promotion_style','booking_enabled','booking_style','booking_notice_days','career_enabled','career_style','career_poster_url','template_progress'];
   return Object.fromEntries(keys.map(key=>[key,site[key]]));
 }
 function queuePreview(){
   if(!site)return;
   previewVersion++;
   clearTimeout(previewTimer);
-  previewTimer=setTimeout(refreshPreview,400);
-  if(loaded)message(hasUnsavedChanges()?'Unsaved changes. Select Save now.':'All changes saved.');
+  if(previewPresentation(currentStage).visible)previewTimer=setTimeout(refreshPreview,400);
+  if(loaded)message(hasUnsavedChanges()?'Unsaved changes. Select Save.':'All changes saved.');
 }
 function updatePreviewScale(){
   const wrap=$('preview-frame-wrap');
@@ -359,14 +482,15 @@ function syncThemeSwatches(frame){
   }
 }
 async function refreshPreview(){
-  if(!site)return;
+  if(!site||!previewPresentation(currentStage).visible)return;
   clearTimeout(previewTimer);
   const version=++previewVersion;
+  const mode=previewPresentation(currentStage).mode;
   $('preview-status').textContent='Updating preview...';
   let retry=false;
   let schemaMismatch=false;
   try{
-    const response=await fetch('/api/client/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(collectDraft())});
+    const response=await fetch('/api/client/preview?mode='+mode,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(collectDraft())});
     if(!response.ok){
       const error=await response.json().catch(()=>({}));
       schemaMismatch=response.status===400&&error.detail==='Invalid preview content';
@@ -391,7 +515,8 @@ async function refreshPreview(){
       activePreviewFrame.tabIndex=-1;
       nextPreviewFrame=activePreviewFrame;
       activePreviewFrame=frame;
-      $('preview-status').textContent='Preview updated with your current edits.';
+      lastPreviewMode=mode;
+      $('preview-status').textContent=mode==='template'?'Template example updated.':'Preview updated with your current edits.';
     };
     frame.srcdoc=html;
   }catch(error){
@@ -417,6 +542,7 @@ async function load(){
   site.menu_source=site.menu_source||'items';
   site.menu_orientation=site.menu_orientation||(site.menu_source==='upload'&&site.menu_style==='flip'?'portrait':'');
   site.menu_pages=site.menu_pages||[];
+  site.menu_has_cover=Boolean(site.menu_has_cover);
   site.menu_source_selected=site.menu_source_selected||Boolean(site.menu_pages.length||site.menu.length||site.menu_source==='upload');
   const savedMenuStyle=site.menu_style;
   if(site.menu_source==='items'&&['flip','single'].includes(site.menu_style))site.menu_style='list';
@@ -447,7 +573,8 @@ async function load(){
   site.background_image_url=site.background_image_url||'';
   site.background_overlay=site.background_overlay??80;
   site.hero_layout=site.hero_layout||'type';
-  site.location_style=site.location_style||'cards';
+  site.hero_size=site.hero_size||'';
+  site.location_style=site.location_style||'map';
   site.footer_style=site.footer_style||'simple';
   site.about_style=site.about_style||'split';
   site.about=site.about||{title:'',description:'',image_url:''};
@@ -458,19 +585,19 @@ async function load(){
   site.booking_style=site.booking_style||'split';
   site.career_style=site.career_style||'cards';
   site.career_poster_url=site.career_poster_url||'';
-  $('site-title').textContent=site.name;$('site-link').href='/preview';
-  $('site-link').textContent='Preview draft';
-  $('business-name').value=site.business_name||site.name;$('description').value=site.description;$('phone').value=site.phone;$('contact-email').value=site.contact_email||'';$('custom-domain').value=site.custom_domain;
+  $('site-title').textContent=site.name;
+  $('business-name').value=site.business_name||site.name;$('description').value=site.description;$('phone').value=site.phone;$('contact-email').value=site.contact_email||'';$('booking-whatsapp').value=site.booking_whatsapp||'';$('custom-domain').value=site.custom_domain;
   $('about-title').value=site.about.title;$('about-description').value=site.about.description;
   $('website-url').value=location.origin+'/s/'+site.slug;
+  updateDnsRecord();
+  updateSetupGuide();
   $('hide-photos').checked=!site.show_photos;
   document.querySelector('[name="navigation-mode"][value="'+site.navigation_mode+'"]').checked=true;
   $('grid-columns').value=site.grid_columns;
   for(const key of ['logo','hero'])renderInfoImage(key,site[key+'_url']);
   renderInfoImage('about',site.about.image_url);
-  $('publish-badge').textContent=site.published?'Live':'Draft';$('publish-badge').classList.toggle('live',site.published);
   renderStyle();renderItems();renderMenuPages();renderCareers();renderLocations();renderPromotions();renderSocialLinks();updatePublishStatus();
-  showStage('template');savedDraftJson=JSON.stringify({...collectDraft(),menu_style:savedMenuStyle});loaded=true;queuePreview();
+  savedDraftJson=JSON.stringify({...collectDraft(),menu_style:savedMenuStyle});updateInfoGate();showStage('template');loaded=true;queuePreview();refreshPublishStatus().then(status=>{if(status&&['building','uploading'].includes(status.state))pollPublishStatus();}).catch(()=>{});
 }
 function renderInfoImage(key,url){
   const field=$(key+'-image-field');
@@ -480,30 +607,134 @@ function renderInfoImage(key,url){
   else image.removeAttribute('src');
 }
 for(const key of ['logo','hero']){
-  $(key+'-file').onchange=async event=>{if(!event.target.files.length)return;try{const url=await upload(event.target.files[0]);site[key+'_url']=url;renderInfoImage(key,url);message('Image uploaded. Select Save now to keep this change.');queuePreview();}catch(error){message(error.message,false);}};
+  $(key+'-file').onchange=async event=>{if(!event.target.files.length)return;try{const url=await upload(event.target.files[0]);site[key+'_url']=url;renderInfoImage(key,url);message('Image uploaded. Select Save to keep this change.');queuePreview();}catch(error){message(error.message,false);}};
   $('remove-'+key+'-image').onclick=()=>{site[key+'_url']='';$(key+'-file').value='';renderInfoImage(key,'');queuePreview();};
 }
-$('page-background-file').onchange=async e=>{if(!e.target.files.length)return;try{site.background_image_url=await upload(e.target.files[0]);site.page_background_mode='picture';revealThemePreview('background_color');renderStyle();message('Page background uploaded. Select Save now to keep this change.');queuePreview();}catch(error){message(error.message,false);}};
+$('page-background-file').onchange=async e=>{if(!e.target.files.length)return;try{site.background_image_url=await upload(e.target.files[0]);site.page_background_mode='picture';revealThemePreview('background_color');renderStyle();message('Page background uploaded. Select Save to keep this change.');queuePreview();}catch(error){message(error.message,false);}};
 $('remove-page-background-image').onclick=()=>{site.background_image_url='';site.page_background_mode='color';$('page-background-file').value='';revealThemePreview('background_color');renderStyle();queuePreview();};
 $('about-image-file').onchange=async event=>{if(!event.target.files.length)return;try{site.about.image_url=await upload(event.target.files[0]);renderInfoImage('about',site.about.image_url);queuePreview();}catch(error){message(error.message,false);}};
 $('remove-about-image').onclick=()=>{site.about.image_url='';$('about-image-file').value='';renderInfoImage('about','');queuePreview();};
-$('add-menu').onclick=()=>{collectItems();site.menu.push({name:'',description:'',price:'',category:'Mains',image_url:''});renderItems();queuePreview();};
-document.querySelectorAll('[name="menu-source"]').forEach(input=>input.onchange=()=>{collectItems();site.menu_source=input.value;site.menu_source_selected=true;if(input.value==='upload'&&site.menu_style==='category')site.menu_style=site.menu_orientation==='landscape'?'single':'flip';if(input.value==='items'&&['flip','single'].includes(site.menu_style))site.menu_style='list';renderMenuPages();renderStyle();queuePreview();});
-document.querySelectorAll('[name="menu-orientation"]').forEach(input=>input.onchange=()=>{site.menu_orientation=input.value;if(input.value==='landscape'&&site.menu_style==='flip')site.menu_style='single';renderStyle();message('Menu page shape changed. Select Save now to keep this change.');queuePreview();});
-$('menu-pages-file').onchange=async event=>{const files=[...event.target.files];if(!files.length)return;try{message('Uploading menu pages...');for(const file of files){let pages;if(file.name.toLowerCase().endsWith('.pdf')){const form=new FormData();form.append('file',file);const response=await fetch('/api/client/menu-pdf',{method:'POST',body:form});const result=await response.json();if(!response.ok)throw Error(result.detail||'Could not upload PDF');pages=result.pages;}else pages=[await upload(file)];if(site.menu_pages.length+pages.length>40)throw Error('A menu can have up to 40 pages.');site.menu_pages.push(...pages);renderMenuPages();queuePreview();}message('Menu pages uploaded. Select Save now to keep this change.');}catch(error){message(error.message,false);}finally{event.target.value='';}};
+$('add-menu').onclick=()=>openDishDialog();
+document.querySelectorAll('[name="menu-source"]').forEach(input=>input.onchange=()=>{site.menu_source=input.value;site.menu_source_selected=true;site.template_progress.menu=false;if(input.value==='upload'&&site.menu_style==='category')site.menu_style=site.menu_orientation==='landscape'?'single':'flip';if(input.value==='items'&&['flip','single'].includes(site.menu_style))site.menu_style='list';renderMenuPages();renderStyle();queuePreview();});
+document.querySelectorAll('[name="menu-orientation"]').forEach(input=>input.onchange=()=>{site.menu_orientation=input.value;site.template_progress.menu=false;if(input.value==='landscape'&&site.menu_style==='flip')site.menu_style='single';renderStyle();renderMenuPages();message(catalogTitle+' page shape changed. Select Save to keep this change.');queuePreview();});
+$('menu-pages-file').onchange=async event=>{const files=[...event.target.files];if(!files.length)return;try{message('Uploading '+catalogTitle.toLowerCase()+' pages...');for(const file of files){let pages;if(file.name.toLowerCase().endsWith('.pdf')){const form=new FormData();form.append('file',file);const response=await fetch('/api/client/menu-pdf',{method:'POST',body:form});const result=await response.json();if(!response.ok)throw Error(result.detail||'Could not upload PDF');pages=result.pages;}else pages=[await upload(file)];if(site.menu_pages.length+pages.length>40)throw Error('A catalog can have up to 40 pages.');site.menu_pages.push(...pages);renderMenuPages();queuePreview();}message(catalogTitle+' pages uploaded. Select Save to keep this change.');}catch(error){message(error.message,false);}finally{event.target.value='';}};
 $('add-career').onclick=()=>{collectCareers();site.careers.push({title:'',description:'',contact:''});renderCareers();queuePreview();};
-$('career-poster-file').onchange=async event=>{if(!event.target.files.length)return;try{site.career_poster_url=await upload(event.target.files[0]);renderCareers();message('Poster uploaded. Select Save now to keep this change.');queuePreview();}catch(error){message(error.message,false);}finally{event.target.value='';}};
+$('career-poster-file').onchange=async event=>{if(!event.target.files.length)return;try{site.career_poster_url=await upload(event.target.files[0]);renderCareers();message('Poster uploaded. Select Save to keep this change.');queuePreview();}catch(error){message(error.message,false);}finally{event.target.value='';}};
 $('remove-career-poster').onclick=()=>{site.career_poster_url='';$('career-poster-file').value='';renderCareers();queuePreview();};
 $('add-promotion').onclick=()=>{collectPromotions();if(site.promotions.length>=6)return;site.promotions.push({title:'',description:'',image_url:'',button_label:'',button_url:'',starts_on:'',ends_on:''});renderPromotions();queuePreview();};
  $('add-location').onclick=()=>{collectLocations();site.locations.push({name:'',address:'',hours:'',image_url:''});renderLocations();queuePreview();};
+function updateDnsRecord(){
+  const panel=$('panel-settings').dataset;
+  const cname=(panel.cnameTarget||'').trim();
+  const ip=(panel.dnsIpv4||'').trim();
+  const target=cname||ip;
+  const domain=$('custom-domain').value.trim().toLowerCase();
+  const ready=Boolean(domain);
+  const type=cname?'CNAME':ip.includes(':')?'AAAA':'A';
+  $('dns-record').hidden=!(target&&ready);
+  $('dns-unavailable').hidden=!ready||Boolean(target);
+  $('copy-dns-record').disabled=!(target&&ready);
+  $('dns-name').textContent=ready?domain:'Enter your custom domain above';
+  $('dns-value').textContent=target;
+  if($('dns-simple-instruction'))$('dns-simple-instruction').textContent=ready&&target?(cname?`Ask your domain provider to add a CNAME record so ${domain} points to ${target}. Copy the details below to send to them.`:`Ask your domain provider to point ${domain} to ${target}. Copy the details below to send to them.`):'';
+  if($('dns-type'))$('dns-type').textContent=type;
+  $('dns-host-hint').textContent=!ready?'Enter your custom domain above to complete this record.':domain.startsWith('www.')?'If your DNS provider asks for a short Host or Name, enter www in the DNS zone '+domain.slice(4)+'.':cname?'If this is your bare domain, most providers cannot add a CNAME there. Use www.'+domain+' as your website address instead, then redirect '+domain+' to it.':'If this is the root domain in your DNS provider, enter @ for Host or Name. For another subdomain, enter its label relative to your DNS zone; the resulting full name must match '+domain+'.';
+  if($('dns-heading'))$('dns-heading').textContent='Point your address to SiteGenie';
+  if($('dns-publish-help'))$('dns-publish-help').textContent='Publish your public SiteGenie review link after entering the domain. Your admin reviews that link, then sets up HTTPS and activates the custom domain. DNS changes can take from a few minutes up to 24 hours to appear.';
+}
+function updateSetupGuide(){
+  if($('custom-domain').value.trim()||site.custom_domain)$('custom-domain-setup').open=true;
+}
+async function copyDnsRecord(){
+  if($('copy-dns-record').disabled)return;
+  await navigator.clipboard.writeText('Type: '+($('dns-type')?.textContent||'A')+'\nName: '+$('dns-name').textContent+'\nValue: '+$('dns-value').textContent+'\nTTL: 300 seconds');
+}
+let publishPolling=false;
+function renderPublishProgress(){
+  const list=$('publish-progress');
+  if(!list)return;
+  const ps=window.publishStatus;
+  const visible=Boolean(ps&&['building','uploading','failed'].includes(ps.state));
+  list.hidden=!visible;
+  if(!visible)return;
+  const order=['preparing','sending','live'];
+  const now=order.indexOf(ps.state==='building'?'preparing':ps.state==='uploading'?'sending':ps.step||'preparing');
+  list.querySelectorAll('li').forEach(item=>{
+    const index=order.indexOf(item.dataset.step);
+    item.hidden=item.dataset.step==='sending'&&!ps.uploads;
+    item.className=ps.state==='failed'&&index===now?'failed':index<now?'done':index===now?'active':'';
+  });
+}
+function formatPublishTime(value){
+  const date=new Date(value);
+  return Number.isNaN(date.getTime())?'':date.toLocaleString([],{dateStyle:'medium',timeStyle:'short'});
+}
+async function refreshPublishStatus(){
+  const response=await fetch('/api/client/publish-status');
+  if(!response.ok)return null;
+  window.publishStatus=await response.json();
+  updatePublishStatus();
+  return window.publishStatus;
+}
+async function pollPublishStatus(){
+  if(publishPolling)return;
+  publishPolling=true;
+  let status=null;
+  try{
+    for(let attempt=0;attempt<200;attempt++){
+      status=await refreshPublishStatus();
+      if(!status||!['building','uploading'].includes(status.state))break;
+      await new Promise(resolve=>setTimeout(resolve,1500));
+    }
+  }finally{publishPolling=false;}
+  if(status?.state==='live')message('Your website is updated and live.');
+  else if(status?.state==='failed')message('Your last update did not go live. Your previous version is still showing.',false);
+}
 function updatePublishStatus(){
-  $('publish-badge').textContent=site.published?'Live':'Draft';$('publish-badge').classList.toggle('live',site.published);
-  $('publish-status').textContent=site.published?'Your website is live. Publish again to update it with your latest saved draft.':'Your website is not live yet. Publish when you are ready.';
-  $('publish').textContent=site.published?'Update live website':'Publish website';
+  const awaitingAdmin=Boolean(site.custom_domain&&!site.domain_active);
+  if($('website-summary')){
+    $('website-summary').textContent=!site.published?'Your website is a draft. Check your details, then publish when ready.':awaitingAdmin?'Your SiteGenie review link is ready. Add the address record at your domain provider; your admin then turns on your domain.':(site.custom_domain?'Your website is live on your own address.':'Your latest version is on the preview link. Add your own website address to put it on the web.');
+  }
+  $('publish-heading').textContent=site.custom_domain?(site.domain_active?'Update your live website':site.published?'Waiting for domain activation':'Finish your website'):(site.published?'Update your live website':'Finish your website');
+  $('publish-intro').textContent=site.custom_domain?(site.domain_active?'Edit your website or upload a new menu, save the draft, then click Update live website. Changes go live without another admin approval.':site.published?'Your finished website is available on the public SiteGenie review link. You can make changes and update that link while your admin reviews it.':'Complete your template, add your business details and menu, and check the draft preview. When the website is finished, publish its public SiteGenie review link for your admin.'):(site.published?'Edit your website or upload a new menu, save the draft, then click Update live website.':'Complete your template, add your business details and menu, and check the draft preview before publishing.');
+  $('publish-next-step').textContent=site.custom_domain?(site.domain_active?'Your custom domain is active. The site shown there is the latest version you published.':site.published?'Next: your admin checks the review link and DNS, then activates HTTPS and your custom domain. That reviewed version becomes live on your domain.':'Next: point your domain to SiteGenie using the DNS record in step 3. Your admin can activate the domain after reviewing your published link.'):'Your SiteGenie URL goes live as soon as you publish.';
+  $('publish-badge').textContent=site.published?(awaitingAdmin?'Review link ready':'Live'):'Draft';$('publish-badge').classList.toggle('live',site.published&&!awaitingAdmin);
+  $('publish-status').textContent=!site.published?(site.custom_domain?(site.domain_active?'Republishing restores your public SiteGenie URL and approved custom domain.':'Publish a public SiteGenie review link so your admin can check the website before activating the custom domain.'):'Publishing makes your SiteGenie URL public immediately.'):awaitingAdmin?'Your public SiteGenie review link is ready. Your admin can review it, then activate the custom domain.':site.custom_domain?'Your website is live on its custom domain. Publish later updates here without another approval.':'Your website is live on its SiteGenie URL. Publish later updates here.';
+  $('publish').textContent=site.published?(awaitingAdmin?'Update review link':'Update live website'):(site.custom_domain?(site.domain_active?'Republish website':'Publish review link'):'Publish website');
   $('unpublish').hidden=!site.published;
   $('live-site-link').hidden=!site.published;
-  $('live-site-link').href='/s/'+encodeURIComponent(site.slug);
-  $('domain-status').textContent=site.custom_domain?(site.domain_active?'Custom domain active.':'Custom domain saved as a draft. Publish it, then ask an admin to activate it after DNS and TLS are ready.'):'No custom domain added. You can publish using the Tablefront URL.';
+  $('live-site-link').href=site.custom_domain&&site.domain_active?'https://'+site.custom_domain:'/s/'+encodeURIComponent(site.slug);
+  $('live-site-link').textContent=site.custom_domain&&site.domain_active?'Open live website':'Open preview';
+  if($('live-address-block')){
+    const onOwnAddress=Boolean(site.custom_domain&&site.domain_active&&site.published);
+    $('live-address-block').hidden=!onOwnAddress;
+    $('live-address').value=onOwnAddress?'https://'+site.custom_domain:'';
+    $('preview-link-help').textContent=onOwnAddress?'Shows the version you last published, hosted by SiteGenie. Use it to check your website or as a backup copy. Share your own website address with customers, not this link.':site.custom_domain?'Shows the version you last published, hosted by SiteGenie. Your own address goes live after the steps below are finished.':'Shows the version you last published, hosted by SiteGenie. To put your website on the web, add your own website address below.';
+  }
+  $('domain-status').textContent=site.custom_domain?(site.published?(site.domain_active?'Custom domain active.':'Custom domain awaiting admin review and activation after DNS setup.'):(site.domain_active?'Custom domain approved. Republish to restore the website.':'Publish a public SiteGenie review link first. Your admin activates the custom domain after review and DNS setup.')):'No custom domain added. Publishing makes the SiteGenie URL public.';
+  const ps=typeof window!=='undefined'?window.publishStatus:null;
+  if(site.hosting_provider==='cloudflare'){
+    const cloudLive=Boolean(site.published&&ps?.state==='live');
+    $('website-summary').textContent=cloudLive?(site.custom_domain&&site.domain_active?'Your website is live on your own address.':'Your website is live on Cloudflare Pages. Your custom domain can be connected next.'):site.published?'Your SiteGenie review link is ready. Cloudflare publishing has not completed.':'Your website is a draft. Publish when your design is ready.';
+    $('publish-next-step').textContent=site.custom_domain?(site.domain_active?'Your custom domain is active on Cloudflare Pages.':'Next: ask your admin to connect the domain in Cloudflare Pages, then point its DNS record to the Pages address shown in the instructions.'):cloudLive?'You can use the Cloudflare Pages address to test the website.':'Publish to generate the website and send it to Cloudflare Pages.';
+    $('live-site-link').href=site.custom_domain&&site.domain_active?'https://'+site.custom_domain:cloudLive&&ps.hosting_url?ps.hosting_url:'/s/'+encodeURIComponent(site.slug);
+    $('live-site-link').textContent=cloudLive?'Open Cloudflare website':'Open review';
+    $('publish-badge').textContent=cloudLive?'Live':site.published?'Review link ready':'Draft';
+    $('publish-badge').classList.toggle('live',cloudLive);
+  }
+  const busy=Boolean(ps&&['building','uploading'].includes(ps.state));
+  $('publish').disabled=busy;
+  if(busy){
+    $('publish-heading').textContent='Publishing your website…';
+    $('publish-status').textContent=ps.state==='building'?'Preparing your website files. Your current version stays online.':'Sending your website to '+ps.host+'. Your current version stays online until this finishes.';
+    $('publish').textContent='Publishing…';
+  }else if(ps?.state==='failed'){
+    $('publish-status').textContent='Your last update did not go live. Your previous version is still showing.'+(ps.error?' ('+ps.error+')':'');
+    $('publish').textContent='Try again';
+  }else if(ps?.state==='live'&&ps.live_at&&site.published){
+    $('publish-status').textContent=$('publish-status').textContent+' Last updated '+(typeof formatPublishTime==='function'?formatPublishTime(ps.live_at):ps.live_at)+'.';
+  }
+  if(typeof renderPublishProgress==='function')renderPublishProgress();
   if(currentPanel==='publish')updatePublishReview();
 }
 function updatePublishReview(){
@@ -511,8 +742,8 @@ function updatePublishReview(){
   const draft=collectDraft();
   const warnings=[];
   if(!draft.description.trim())warnings.push(['Your live homepage will use generic introductory text.','hero-content','Add description']);
-  if(['full','split'].includes(draft.hero_layout)&&!draft.hero_url)warnings.push(['The sample main photo in the draft preview will not be published.','hero-content','Add main photo']);
-  if(draft.menu_source==='upload'?!draft.menu_pages.length:!draft.menu.length)warnings.push(['The live menu will say “Menu coming soon.” Sample dishes or pages in the draft preview will not be published.','menu','Add menu content']);
+  if(['full','split'].includes(draft.hero_layout)&&!draft.hero_url)warnings.push(['The illustrated main placeholder in the draft preview will not be published.','hero-content','Add main photo']);
+  if(draft.menu_source==='upload'?!draft.menu_pages.length:!draft.menu.length)warnings.push(['The live '+catalogTitle.toLowerCase()+' section will say “'+catalogTitle+' coming soon.” Sample items or pages in the draft preview will not be published.','menu','Add '+catalogTitle.toLowerCase()+' content']);
   if(!draft.locations.length)warnings.push(['The live locations section will say “Locations coming soon.” Sample branches in the draft preview will not be published.','locations','Add branches']);
   if(draft.about_enabled&&!draft.about.title.trim()&&!draft.about.description.trim())warnings.push(['The About section has no story yet.','about','Add About content']);
   if(draft.promotion_enabled&&!draft.promotions.some(offer=>offer.title?.trim()||offer.description?.trim()))warnings.push(['Promotions are enabled, but no offer has been filled in.','promotion','Add an offer']);
@@ -524,7 +755,9 @@ function updatePublishReview(){
     const button=document.createElement('button');button.type='button';button.className='text-button';button.textContent=label;button.onclick=()=>{showStage('info');showPanel(panel);};
     item.append(detail,button);list.append(item);
   }
-  $('publish').textContent=warnings.length?(site.published?'Update live website anyway':'Publish website anyway'):(site.published?'Update live website':'Publish website');
+  const awaitingAdmin=Boolean(site.custom_domain&&!site.domain_active);
+  const label=site.published?(awaitingAdmin?'Update review link':'Update live website'):(site.custom_domain?(site.domain_active?'Republish website':'Publish review link'):'Publish website');
+  $('publish').textContent=label+(warnings.length?' anyway':'');
 }
 document.querySelectorAll('[data-template-panel]').forEach(button=>button.onclick=()=>{showStage('template');showPanel(button.dataset.templatePanel);});
 async function saveChanges(){
@@ -532,15 +765,18 @@ async function saveChanges(){
   const missingSocial=[...document.querySelectorAll('.social-row')].find(row=>row.querySelector('.social-enabled').checked&&!row.querySelector('.social-url').value.trim());
   if(missingSocial){showStage('info');showPanel('footer-content');missingSocial.querySelector('.social-url').focus();message('Enter a URL for '+missingSocial.querySelector('.check').textContent.trim()+' before saving.',false);return false;}
   const task=async()=>{try{
+    if(currentStage==='info'&&site.template_complete)site.info_saved=true;
     const draftJson=JSON.stringify(collectDraft());
     if(draftJson===savedDraftJson){message('All changes saved.');return true;}
     message('Saving draft...');
     const r=await fetch('/api/client/site',{method:'PUT',headers:{'Content-Type':'application/json'},body:draftJson});const d=await r.json();
     if(!r.ok){message(d.detail||'Could not save draft',false);return false;}
     savedDraftJson=draftJson;
+    const justCompleted=!site.template_complete&&d.template_complete;site.template_complete=d.template_complete;site.info_saved=d.info_saved;updateInfoGate();
     site.domain_active=d.domain_active;
     site.custom_domain=d.custom_domain;
-    message(hasUnsavedChanges()?'New unsaved changes. Select Save now.':'Draft saved.');
+    updateSetupGuide();
+    message(hasUnsavedChanges()?'New unsaved changes. Select Save.':justCompleted?'Template saved. Website info is now unlocked.':'Draft saved.');
     updatePublishStatus();return true;
   }catch(error){message('Could not save draft. Check your connection.',false);return false;}};
   saveChain=saveChain.then(task,task);
@@ -565,18 +801,49 @@ async function resetDraft(){
   }
 }
 $('reset-draft').onclick=resetDraft;
-$('publish').onclick=async()=>{if(!await saveChanges()||hasUnsavedChanges())return;const r=await fetch('/api/client/publish',{method:'POST'});if(r.ok){site.published=true;updatePublishStatus();message('Website published.');}else{const d=await r.json().catch(()=>({}));message(d.detail||'Could not publish website.',false);}};
-$('unpublish').onclick=async()=>{const r=await fetch('/api/client/unpublish',{method:'POST'});if(r.ok){site.published=false;updatePublishStatus();message('Website unpublished.');}};
+async function discardChanges(){
+  if(!hasUnsavedChanges()){message('No unsaved changes to discard.');return;}
+  if(!window.confirm('Discard all unsaved changes (template and website info) and go back to your last saved version?'))return;
+  const button=$('discard-changes');
+  button.disabled=true;$('save').disabled=true;
+  try{
+    await saveChain;
+    const stage=currentStage;
+    await load();
+    showStage(stage);
+    message('Unsaved changes discarded. Showing your last saved version.');
+  }finally{button.disabled=false;$('save').disabled=false;}
+}
+$('discard-changes').onclick=discardChanges;
+$('custom-domain').addEventListener('input',()=>{updateDnsRecord();updateSetupGuide();});
+$('copy-dns-record').onclick=async()=>{try{await copyDnsRecord();message('DNS record copied.');}catch{message('Could not copy the DNS record. Please copy the values shown.',false);}};
+$('publish').onclick=async()=>{if(!await saveChanges()||hasUnsavedChanges())return;const r=await fetch('/api/client/publish',{method:'POST'});if(r.ok){const result=await r.json();site.published=true;window.publishStatus=result.publish;updatePublishStatus();message('Publishing started. You can keep editing while it finishes.');pollPublishStatus();}else{const d=await r.json().catch(()=>({}));message(d.detail||'Could not publish website.',false);}};
+$('unpublish').onclick=async()=>{if(!confirm('Take your website offline? Visitors will see it as unavailable until you publish again.'))return;const r=await fetch('/api/client/unpublish',{method:'POST'});if(r.ok){const result=await r.json();site.published=false;window.publishStatus=result.publish;updatePublishStatus();message('Website unpublished.');}};
 window.addEventListener('beforeunload',event=>{if(!allowLeave&&hasUnsavedChanges()){event.preventDefault();event.returnValue='';}});
 document.addEventListener('input',event=>{if(event.target.closest('.builder-panel'))queuePreview();});
 document.addEventListener('change',event=>{if(event.target.closest('.builder-panel'))queuePreview();});
 document.querySelectorAll('.preview-device button').forEach(button=>button.onclick=()=>{document.querySelectorAll('.preview-device button').forEach(item=>item.classList.toggle('active',item===button));$('preview-frame-wrap').classList.toggle('mobile',button.dataset.width==='mobile');updatePreviewScale();focusPreview();});
+async function openPreviewTab(){
+  if(!site)return;
+  const tab=window.open('','_blank');
+  if(!tab){message('Your browser blocked the new tab. Allow pop-ups for this site and try again.',false);return;}
+  tab.document.write('<!doctype html><title>Website preview</title><p style="font:16px system-ui;padding:24px">Preparing your website preview...</p>');
+  try{
+    const response=await fetch('/api/client/preview?mode=info',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(collectDraft())});
+    if(!response.ok){const error=await response.json().catch(()=>({}));throw Error(error.detail||'Could not render preview');}
+    const html=await response.text();
+    tab.document.open();tab.document.write(html);tab.document.close();
+    message('Preview opened in a new tab. It shows your edits so far and does not update after.');
+  }catch(error){tab.close();message(error.message||'Could not open preview.',false);}
+}
+$('open-preview-tab').onclick=openPreviewTab;
+
 window.addEventListener('resize',updatePreviewScale);
 updatePreviewScale();
 new ResizeObserver(updatePreviewScale).observe($('preview-frame-wrap'));
 const previewPanel=document.querySelector('.builder-preview');
 const editorPanel=document.querySelector('.builder-editor');
 new ResizeObserver(()=>editorPanel.style.setProperty('--preview-panel-height',previewPanel.getBoundingClientRect().height+'px')).observe(previewPanel);
-async function loadBookings(){const r=await fetch('/api/client/bookings');if(!r.ok)return;const bookings=await r.json();$('bookings-list').innerHTML=bookings.length?bookings.map(b=>'<div class="panel booking-row"><div><strong>'+escapeHtml(b.name)+'</strong> <span class="pill">'+escapeHtml(b.status)+'</span><p>'+escapeHtml(b.date)+' at '+escapeHtml(b.time)+' · '+b.guests+' guests</p><small>'+escapeHtml(b.email)+' · '+escapeHtml(b.phone)+'</small>'+(b.note?'<p>'+escapeHtml(b.note)+'</p>':'')+'</div>'+(b.status==='pending'?'<div class="button-row"><button class="secondary booking-action" data-id="'+b.id+'" data-status="confirmed">Confirm</button><button class="secondary booking-action" data-id="'+b.id+'" data-status="declined">Decline</button></div>':'')+'</div>').join(''):'<div class="panel empty-state">No booking requests yet.</div>';document.querySelectorAll('.booking-action').forEach(button=>button.onclick=async()=>{await fetch('/api/client/bookings/'+button.dataset.id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:button.dataset.status})});loadBookings();});}
+async function loadBookings(){const r=await fetch('/api/client/bookings');if(!r.ok)return;const bookings=await r.json();$('bookings-list').innerHTML=bookings.length?bookings.map(b=>'<div class="panel booking-row"><div><strong>'+escapeHtml(b.name)+'</strong> <span class="pill">'+escapeHtml(b.status)+'</span><p>'+escapeHtml(b.date)+' at '+escapeHtml(b.time)+(industry==='services'?'':' · '+b.guests+' guests')+'</p><small>'+escapeHtml(b.email)+' · '+escapeHtml(b.phone)+'</small>'+(b.note?'<p>'+escapeHtml(b.note)+'</p>':'')+'</div>'+(b.status==='pending'?'<div class="button-row"><button class="secondary booking-action" data-id="'+b.id+'" data-status="confirmed">Confirm</button><button class="secondary booking-action" data-id="'+b.id+'" data-status="declined">Decline</button></div>':'')+'</div>').join(''):'<div class="panel empty-state">No booking requests yet.</div>';document.querySelectorAll('.booking-action').forEach(button=>button.onclick=async()=>{await fetch('/api/client/bookings/'+button.dataset.id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:button.dataset.status})});loadBookings();});}
 $('logout').onclick=async()=>{if(hasUnsavedChanges()&&!window.confirm('You have unsaved changes. Sign out without saving?'))return;const response=await fetch('/api/logout',{method:'POST'});if(response.ok){allowLeave=true;location.href='/login';}else message('Could not sign out. Try again.',false);};
 load();

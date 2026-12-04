@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 360" role="img" aria-labelledby="title">
+  <title id="title">Illustrated food image placeholder</title>
+  <rect width="600" height="360" rx="18" fill="#f2e8d9"/>
+  <circle cx="310" cy="180" r="116" fill="#fffaf3" stroke="#c9a78d" stroke-width="7"/>
+  <circle cx="310" cy="180" r="78" fill="none" stroke="#dfc6ae" stroke-width="5"/>
+  <path d="M102 94v172m18-172v172m18-172v172m-18 0v24M490 94c-38 26-38 88 0 108v88" fill="none" stroke="#965b39" stroke-width="9" stroke-linecap="round"/>
+  <circle cx="310" cy="180" r="13" fill="#c9a78d"/>
+</svg>
