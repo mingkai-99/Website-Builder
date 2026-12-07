@@ -212,6 +212,65 @@ def test_admin_edits_client_account_and_optional_password(client):
     assert login(client, "newowner@kopi.test", "NewOwnerPass123!").status_code == 200
 
 
+def test_admin_can_upgrade_plan_to_premium(client):
+    created = make_client(client, plan="basic")
+    assert login(client, "admin@example.com", "AdminPass123!").status_code == 200
+    response = client.patch(f"/api/admin/clients/{created['id']}", json={
+        "name": "Kopi & Co", "email": "owner@kopi.test", "password": "", "plan": "premium",
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()["plan"] == "premium"
+    row = client.get("/api/admin/clients").json()[0]
+    assert row["plan"] == "premium"
+    client.post("/api/logout")
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    assert client.put("/api/client/site", json={"theme": "custom"}).status_code == 200
+
+
+def test_admin_downgrade_to_basic_clears_premium_settings(client):
+    created = make_client(client, plan="premium")
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    premium_content = {
+        "theme": "custom", "promotion_enabled": True,
+        "promotions": [{"title": "Promo", "description": "d", "image_url": "", "button_label": "", "button_url": "",
+                         "starts_on": "", "ends_on": ""}],
+        "booking_enabled": True, "booking_whatsapp": "60123456789", "booking_notice_days": 2,
+        "career_enabled": True, "careers": [{"title": "Cook", "description": "d", "contact": "hr@biz.test"}],
+        "custom_domain": "kopi.example.com", "hero_layout": "full", "hero_media": "photo",
+    }
+    assert client.put("/api/client/site", json=premium_content).status_code == 200
+    client.post("/api/logout")
+    assert login(client, "admin@example.com", "AdminPass123!").status_code == 200
+
+    response = client.patch(f"/api/admin/clients/{created['id']}", json={
+        "name": "Kopi & Co", "email": "owner@kopi.test", "password": "", "plan": "basic",
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()["plan"] == "basic"
+    row = client.get("/api/admin/clients").json()[0]
+    assert row["plan"] == "basic"
+
+    client.post("/api/logout")
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    downgraded = client.get("/api/client/site").json()
+    assert downgraded["theme"] == "warm"
+    assert downgraded["promotion_enabled"] is False and downgraded["promotions"] == []
+    assert downgraded["booking_enabled"] is False and downgraded["booking_whatsapp"] == ""
+    assert downgraded["career_enabled"] is False and downgraded["careers"] == []
+    assert downgraded["custom_domain"] == ""
+    # the downgraded site still saves and previews without Premium fields re-submitted
+    assert client.put("/api/client/site", json={"hero_layout": "split"}).status_code == 200
+    assert client.put("/api/client/site", json={"theme": "custom"}).status_code == 403
+
+
+def test_admin_edit_client_rejects_unknown_plan(client):
+    created = make_client(client)
+    assert login(client, "admin@example.com", "AdminPass123!").status_code == 200
+    assert client.patch(f"/api/admin/clients/{created['id']}", json={
+        "name": "Kopi & Co", "email": "owner@kopi.test", "password": "", "plan": "enterprise",
+    }).status_code == 400
+
+
 def test_admin_blank_password_keeps_existing_login_and_duplicate_email_rolls_back(client):
     first = make_client(client)
     make_client(client, name="Other", slug="other", email="other@test.com")

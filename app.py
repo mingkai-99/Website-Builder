@@ -261,6 +261,7 @@ class ClientEditIn(BaseModel):
     name: str = Field(min_length=2, max_length=100)
     email: str
     password: str = ""
+    plan: str = ""
 
 
 class BookingIn(BaseModel):
@@ -481,6 +482,27 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
                 or content["custom_domain"]):
             raise HTTPException(403, "This setting requires Premium")
 
+    def downgrade_to_basic(content):
+        """Clear every Premium-only setting so a downgraded site still saves and publishes."""
+        content["theme"] = "warm" if content.get("theme") == "custom" else content.get("theme", "warm")
+        content["promotion_enabled"] = False
+        content["promotions"] = []
+        content["promotion"] = {"title": "", "description": ""}
+        content["booking_enabled"] = False
+        content["booking_notice_days"] = 0
+        content["booking_whatsapp"] = ""
+        content["career_enabled"] = False
+        content["careers"] = []
+        content["career_poster_url"] = ""
+        content["custom_domain"] = ""
+        content["hero_media"] = "photo"
+        content["hero_video_url"] = ""
+        about = content.get("about") if isinstance(content.get("about"), dict) else {}
+        content["about"] = {**about, "media": "photo", "video_url": ""}
+        sections = content.get("about_sections") if isinstance(content.get("about_sections"), list) else []
+        content["about_sections"] = [{**section, "media": "photo", "video_url": ""} for section in sections if isinstance(section, dict)]
+        return content
+
     def validate_template_progress(progress):
         if (not isinstance(progress, dict) or set(progress) != set(TEMPLATE_STEPS)
                 or any(type(value) is not bool for value in progress.values())):
@@ -687,13 +709,16 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
         name = data.name.strip()
         email = data.email.strip().lower()
         password = data.password
+        plan = data.plan.strip().lower()
         if len(name) < 2 or "@" not in email or any(char.isspace() for char in email):
             raise HTTPException(400, "Enter a restaurant name and valid owner email")
         if password and len(password) < 10:
             raise HTTPException(400, "New password must have at least 10 characters")
+        if plan and plan not in ("basic", "premium"):
+            raise HTTPException(400, "Unknown plan")
         try:
             with connect() as con:
-                site = con.execute("SELECT id FROM sites WHERE id=?", (site_id,)).fetchone()
+                site = con.execute("SELECT id,plan,content FROM sites WHERE id=?", (site_id,)).fetchone()
                 user = con.execute("SELECT id FROM users WHERE site_id=? AND role='client'", (site_id,)).fetchone()
                 if not site or not user:
                     raise HTTPException(404, "Restaurant not found")
@@ -702,9 +727,15 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
                     con.execute("UPDATE users SET email=?,password_hash=? WHERE id=?", (email, hash_password(password), user["id"]))
                 else:
                     con.execute("UPDATE users SET email=? WHERE id=?", (email, user["id"]))
+                if plan and plan != site["plan"]:
+                    if plan == "basic":
+                        content = downgrade_to_basic(json.loads(site["content"]))
+                        con.execute("UPDATE sites SET plan=?,content=? WHERE id=?", (plan, json.dumps(content), site_id))
+                    else:
+                        con.execute("UPDATE sites SET plan=? WHERE id=?", (plan, site_id))
         except (sqlite3.IntegrityError, psycopg.IntegrityError) as error:
             raise HTTPException(409, "Owner email already in use") from error
-        return {"id": site_id, "name": name, "email": email}
+        return {"id": site_id, "name": name, "email": email, "plan": plan or site["plan"]}
 
     @app.get("/builder", response_class=HTMLResponse)
     def builder_page(request: Request):

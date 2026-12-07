@@ -80,13 +80,13 @@ test('every client row has an edit action alongside domain activation', () => {
 });
 
 test('add and edit use the same table area and edit opens the clicked client', () => {
-  const inputs = Object.fromEntries(['name', 'email', 'password'].map(key => [key, { value: '' }]));
+  const inputs = Object.fromEntries(['name', 'email', 'password', 'plan'].map(key => [key, { value: '' }]));
   const fields = {
     'admin-register': { hidden: true }, 'admin-edit': { hidden: true },
     'edit-client-form': { elements: { namedItem: key => inputs[key] } },
     'edit-client-name': { textContent: '' }, 'edit-client-message': { textContent: '' },
     'edit-client-slug': { textContent: '' }, 'edit-client-template': { textContent: '' },
-    'edit-client-plan': { textContent: '' }, 'edit-client-hosting': { textContent: '' },
+    'edit-client-plan-warning': { hidden: true }, 'edit-client-hosting': { textContent: '' },
   };
   const context = vm.createContext({
     $: id => fields[id],
@@ -108,6 +108,7 @@ test('add and edit use the same table area and edit opens the clicked client', (
   assert.equal(inputs.name.value, 'Second');
   assert.equal(inputs.email.value, 'second@example.com');
   assert.equal(inputs.password.value, '');
+  assert.equal(inputs.plan.value, 'premium');
   context.showClientEditor(null);
   assert.equal(fields['admin-edit'].hidden, true);
 });

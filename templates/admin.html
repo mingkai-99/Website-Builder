@@ -39,10 +39,11 @@
               <label>Business name<input name="name" required minlength="2" maxlength="100"></label>
               <label>Owner email<input name="email" type="email" required></label>
               <label>New password (optional)<input name="password" type="password" minlength="10" autocomplete="new-password" placeholder="Leave blank to keep current password"></label>
+              <label>Plan<select name="plan" id="edit-client-plan-select"><option value="basic">Basic</option><option value="premium">Premium</option></select></label>
+              <p id="edit-client-plan-warning" class="muted" hidden>Switching to Basic clears custom theme, promotions, booking, careers, video, and custom domain. The client will need to review and save their website before publishing again.</p>
               <div class="edit-client-details">
                 <div><strong>Site address</strong><output id="edit-client-slug"></output></div>
                 <div><strong>Template</strong><output id="edit-client-template"></output></div>
-                <div><strong>Plan</strong><output id="edit-client-plan"></output></div>
                 <div><strong>Hosting provider</strong><output id="edit-client-hosting"></output></div>
               </div>
               <button class="primary" type="submit">Save client information</button><p id="edit-client-message" role="alert"></p>
