@@ -26,7 +26,8 @@ function populateEditForm(){
   form.elements.namedItem('password').value='';
   $('edit-client-slug').textContent='/s/'+client.slug;
   $('edit-client-template').textContent=templateNames[client.template]||client.template;
-  $('edit-client-plan').textContent=client.plan==='basic'?'Basic':'Premium';
+  form.elements.namedItem('plan').value=client.plan==='basic'?'basic':'premium';
+  $('edit-client-plan-warning').hidden=true;
   $('edit-client-hosting').textContent=hostLabel(client.hosting_provider);
 }
 function hostLabel(value){return {cloudflare:'Cloudflare',hostinger:'Hostinger',sitegenie:'PageArc'}[value]||value||'-';}
@@ -36,6 +37,10 @@ function openEditClient(id){
   $('edit-client-message').textContent='';
   showClientEditor('edit');
 }
+if($('edit-client-plan-select'))$('edit-client-plan-select').onchange=()=>{
+  const client=allClients.find(item=>String(item.id)===editingClientId);
+  $('edit-client-plan-warning').hidden=!(client&&client.plan==='premium'&&$('edit-client-plan-select').value==='basic');
+};
 function renderClients(){
   const q=$('client-search').value.trim().toLowerCase(), st=$('client-status').value;
   const list=allClients.filter(c=>(!q||[c.name,c.owner_email,c.slug,c.custom_domain].some(v=>String(v||'').toLowerCase().includes(q)))&&(!st||(st==='live'&&c.published)||(st==='draft'&&!c.published)||(st==='pending'&&c.custom_domain&&!c.domain_active)));
@@ -100,6 +105,8 @@ $('edit-client-form').onsubmit=async event=>{
   button.disabled=true;
   try{
     const data=Object.fromEntries(new FormData(form));
+    const downgrading=allClients.find(item=>String(item.id)===editingClientId)?.plan==='premium'&&data.plan==='basic';
+    if(downgrading&&!window.confirm('Switch this client to Basic? Custom theme, promotions, booking, careers, video, and custom domain will be cleared from their saved website.'))return;
     const response=await fetch('/api/admin/clients/'+id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
     const result=await response.json();
     $('edit-client-message').textContent=response.ok?'Client information saved.':result.detail||'Could not save client information';
