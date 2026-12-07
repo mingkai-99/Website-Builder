@@ -399,18 +399,20 @@ label{display:flex;flex-direction:column;gap:6px;font-weight:700;font-size:13px}
 .site-body.theme-custom .footer-columns a:hover{color:var(--site-accent-text)}
 .site-body .restaurant-hero{--hero-photo:linear-gradient(130deg,var(--site-accent),var(--site-dark))}
 .site-body .hero-full{background-image:linear-gradient(90deg,rgba(20,16,14,.82),rgba(20,16,14,.12)),var(--hero-photo);background-size:cover;background-position:center;color:#fff}
-.site-body .restaurant-hero.concept-video-hero{position:relative;isolation:isolate;overflow:hidden;aspect-ratio:16/9;background:#211b17}
+.site-body .restaurant-hero.concept-video-hero{position:relative;isolation:isolate;overflow:hidden;background:#211b17}
+.site-body .restaurant-hero.hero-full.concept-video-hero{min-height:var(--video-hero-height,calc(100svh - 77px))}
 .site-body .concept-hero-video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;z-index:0}
 .site-body .restaurant-hero.concept-video-hero::before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgba(20,16,14,.76),rgba(20,16,14,.25));z-index:1}
 .site-body .restaurant-hero.concept-video-hero .hero-copy{position:relative;z-index:2}
 @media(prefers-reduced-motion:reduce){.site-body .concept-hero-video{display:none}}
 .site-body .hero-full .hero-media,.site-body .hero-type .hero-media{display:none}
-.site-body .hero-full.hero-size-card{width:min(1200px,calc(100% - 48px));min-height:clamp(340px,32vw,410px);margin:24px auto;overflow:hidden;border-radius:16px;padding:clamp(36px,5vw,72px)}
+.site-body .hero-full.hero-size-card{width:min(1200px,calc(100% - 48px));min-height:clamp(340px,30vw,410px);margin:24px auto;overflow:hidden;border-radius:16px;padding:clamp(36px,5vw,72px)}
+.site-body .hero-full.hero-size-wide{min-height:clamp(340px,30vw,410px)}
 .site-body .hero-type{width:min(1200px,calc(100% - 48px));min-height:clamp(340px,30vw,410px);margin:24px auto;overflow:hidden;border-radius:16px;padding:clamp(36px,5vw,72px);background:radial-gradient(circle at 85% 30%,rgba(255,255,255,.13),transparent 30%),linear-gradient(110deg,var(--site-dark),var(--site-accent));color:#fff}
 .site-body .hero-type h1{font-size:clamp(54px,8vw,100px);line-height:1.02}
 .site-body .hero-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:stretch;gap:0;width:min(1200px,calc(100% - 48px));margin:24px auto;overflow:hidden;border-radius:16px;padding:0;background:var(--site-card);color:var(--site-ink)}
 .site-body .hero-split .hero-copy{max-width:none;padding:clamp(30px,4vw,64px);align-self:center}
-.site-body .hero-split .hero-media{display:block;max-width:none;min-height:clamp(340px,32vw,410px);background-image:var(--hero-photo);background-size:cover;background-position:60% center}
+.site-body .hero-split .hero-media{display:block;max-width:none;min-height:clamp(340px,30vw,410px);background-image:var(--hero-photo);background-size:cover;background-position:60% center}
 .site-body .restaurant-nav.header-sidebar~.hero-split,.site-body .restaurant-nav.header-sidebar~.hero-type,.site-body .restaurant-nav.header-sidebar~.hero-full.hero-size-card{width:min(1200px,calc(100% - 233px));margin-left:max(209px,calc((100% + 185px - 1200px)/2));margin-right:auto}
 .site-body .hero-split.hero-size-wide,.site-body .hero-type.hero-size-wide{width:auto;margin:0;border-radius:0}
 .site-body .hero-type.hero-size-wide{padding-inline:max(25px,calc((100vw - 1100px)/2))}
@@ -637,3 +639,8 @@ a.text-button{text-decoration:none;cursor:pointer}
 /* Standard choice-card preview height (cards only; inline settings untouched) */
 .builder-template-step :is(.style-card,.header-card,.location-style-card,.footer-style-card,.feature-style-card) picture,.builder-template-step #panel-header .header-card picture,.builder-template-step #panel-style .style-card picture{display:block;flex:none;width:100%;height:120px;min-height:120px;aspect-ratio:auto;overflow:hidden;border-radius:7px}
 .builder-template-step :is(.style-card,.header-card,.location-style-card,.footer-style-card,.feature-style-card) picture img,.builder-template-step #panel-header .header-card picture img{width:100%;height:100%;object-fit:contain;object-position:center}
+
+@media(min-width:701px){
+  .site-body .about-section.media-left:not(.about-centered):not(.about-no-image)>.about-copy,.site-body .concept-about-extra.media-left:not(.centered)>.about-copy{grid-column:2;grid-row:1}
+  .site-body .about-section.media-left:not(.about-centered):not(.about-no-image)>:is(.about-image,.concept-about-video,.concept-about-video-placeholder),.site-body .concept-about-extra.media-left:not(.centered)>:is(img,video){grid-column:1;grid-row:1}
+}

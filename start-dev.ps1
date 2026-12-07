@@ -1,4 +1,4 @@
-param([switch]$NoBrowser, [switch]$Backend, [switch]$Web)
+param([switch]$NoBrowser, [switch]$Backend, [switch]$Web, [switch]$Restart)
 
 if ($Web) {
     $ErrorActionPreference = 'Stop'
@@ -14,6 +14,7 @@ if ($Backend) {
     $Port = 8000
     $ErrorActionPreference = 'Stop'
     $projectDir = $PSScriptRoot
+    Set-Location -LiteralPath $projectDir
     $loginUrl = "http://127.0.0.1:$Port/login"
     $healthUrl = "http://127.0.0.1:$Port/openapi.json"
     $dataDir = Join-Path $projectDir 'data'
@@ -30,7 +31,7 @@ if ($Backend) {
     function Test-SiteGenie {
         try {
             $info = Invoke-RestMethod -Uri $healthUrl -TimeoutSec 2
-            return $info.info.title -eq 'SiteGenie'
+            return $info.info.title -in @('PageArc', 'SiteGenie')
         }
         catch {
             return $false
@@ -52,10 +53,6 @@ if ($Backend) {
     }
 
     if (Test-PortInUse) {
-        if (-not (Test-SiteGenie)) {
-            throw "Port $Port is in use by another application. SiteGenie stays on port $Port; stop that application first."
-        }
-
         $listeners = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction Stop |
             Where-Object { $_.LocalAddress -in @('127.0.0.1', '0.0.0.0', '::') })
         if ($listeners.Count -eq 0) { throw "Could not identify the process using port $Port." }
@@ -65,8 +62,8 @@ if ($Backend) {
             $parent = if ($server) { Get-CimInstance Win32_Process -Filter "ProcessId=$($server.ParentProcessId)" }
             $serverIsProject = $server -and $server.ExecutablePath -eq $venvPython
             $parentIsProject = $parent -and $parent.ExecutablePath -eq $venvPython -and
-                $parent.CommandLine -match 'uvicorn\s+asgi:app'
-            if (-not $server -or $server.CommandLine -notmatch 'uvicorn\s+asgi:app' -or
+                $parent.CommandLine -match '(?:uvicorn\s+asgi:app|scripts\.dev_backend)'
+            if (-not $server -or $server.CommandLine -notmatch '(?:uvicorn\s+asgi:app|scripts\.dev_backend)' -or
                 $server.CommandLine -notmatch "--port\s+$Port(?:\s|$)" -or
                 (-not $serverIsProject -and -not $parentIsProject)) {
                 throw "Port $Port is running SiteGenie from an unrecognized process. Stop it manually before restarting."
@@ -118,14 +115,14 @@ if ($Backend) {
 
     Write-Host 'Starting SiteGenie in this window...'
     Write-Host "SiteGenie will be available at $loginUrl"
-    Write-Host 'Keep this window open. Press Ctrl+C to stop SiteGenie.'
+    Write-Host 'Python changes restart the backend worker automatically.'
     if (-not $NoBrowser) {
         Start-Job -ScriptBlock {
             param($url, $health)
             for ($attempt = 0; $attempt -lt 40; $attempt++) {
                 try {
                     $info = Invoke-RestMethod -Uri $health -TimeoutSec 2
-                    if ($info.info.title -eq 'SiteGenie') {
+                    if ($info.info.title -in @('PageArc', 'SiteGenie')) {
                         Start-Process $url
                         return
                     }
@@ -135,7 +132,7 @@ if ($Backend) {
             }
         } -ArgumentList $loginUrl, $healthUrl | Out-Null
     }
-    & $venvPython -m uvicorn asgi:app --host 127.0.0.1 --port $Port --reload
+    & $venvPython -m scripts.dev_backend --port $Port
     if ($LASTEXITCODE -ne 0) { throw "SiteGenie exited with code $LASTEXITCODE." }
     return
 }
@@ -146,37 +143,57 @@ $projectDir = $PSScriptRoot
 $backendUrl = 'http://127.0.0.1:8000/openapi.json'
 $webHealthUrl = 'http://127.0.0.1:5174/__dev/health'
 $webUrl = 'http://127.0.0.1:5174/login'
+$backendProcess = $null
+$webProcess = $null
 
 function Test-Backend {
-    try { (Invoke-RestMethod -Uri $backendUrl -TimeoutSec 2).info.title -eq 'SiteGenie' }
+    try { (Invoke-RestMethod -Uri $backendUrl -TimeoutSec 2).info.title -in @('PageArc', 'SiteGenie') }
     catch { $false }
 }
 function Test-Web {
     try { (Invoke-RestMethod -Uri $webHealthUrl -TimeoutSec 2).service -eq 'tablefront-dev-web' }
     catch { $false }
 }
+function Test-BackendReady {
+    if (-not (Test-Backend)) { return $false }
+    if (-not $backendProcess) { return $true }
+    if ($backendProcess.HasExited) { return $false }
+    $listeners = @(Get-NetTCPConnection -LocalPort 8000 -State Listen -ErrorAction SilentlyContinue)
+    foreach ($listener in $listeners) {
+        $ownerId = $listener.OwningProcess
+        for ($depth = 0; $depth -lt 6 -and $ownerId; $depth++) {
+            if ($ownerId -eq $backendProcess.Id) { return $true }
+            $owner = Get-CimInstance Win32_Process -Filter "ProcessId=$ownerId"
+            if (-not $owner) { break }
+            $ownerId = $owner.ParentProcessId
+        }
+    }
+    return $false
+}
 function Test-Listening([int]$Port) {
     [bool](Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
 }
 
-if (-not (Test-Backend)) {
-    if (Test-Listening 8000) { throw 'Port 8000 belongs to another application. Stop it before starting SiteGenie.' }
+if ($Restart -or -not (Test-Backend)) {
     $backendScript = Join-Path $projectDir 'start-dev.ps1'
-    Start-Process powershell.exe -ArgumentList "-NoExit -NoProfile -ExecutionPolicy Bypass -File `"$backendScript`" -Backend -NoBrowser" -WorkingDirectory $projectDir -WindowStyle Normal | Out-Null
+    $backendProcess = Start-Process powershell.exe -ArgumentList "-NoExit -NoProfile -ExecutionPolicy Bypass -File `"$backendScript`" -Backend -NoBrowser" -WorkingDirectory $projectDir -WindowStyle Normal -PassThru
     Write-Host 'Backend starting on http://127.0.0.1:8000'
 } else { Write-Host 'Backend already running on port 8000.' }
 
 if (-not (Test-Web)) {
     if (Test-Listening 5174) { throw 'Port 5174 belongs to another application. Stop it before starting SiteGenie web.' }
     $webScript = Join-Path $projectDir 'start-dev.ps1'
-    Start-Process powershell.exe -ArgumentList "-NoExit -NoProfile -ExecutionPolicy Bypass -File `"$webScript`" -Web" -WorkingDirectory $projectDir -WindowStyle Normal | Out-Null
+    $webProcess = Start-Process powershell.exe -ArgumentList "-NoExit -NoProfile -ExecutionPolicy Bypass -File `"$webScript`" -Web" -WorkingDirectory $projectDir -WindowStyle Normal -PassThru
     Write-Host 'Web starting on http://127.0.0.1:5174'
 } else { Write-Host 'Web already running on port 5174.' }
 
 for ($attempt = 0; $attempt -lt 120; $attempt++) {
-    if ((Test-Backend) -and (Test-Web)) { break }
+    if ((Test-BackendReady) -and (Test-Web)) { break }
+    if (($backendProcess -and $backendProcess.HasExited) -or ($webProcess -and $webProcess.HasExited)) {
+        throw 'A PageArc server exited during startup. Check the backend and web terminal tabs for errors.'
+    }
     Start-Sleep -Milliseconds 500
 }
-if (-not (Test-Backend) -or -not (Test-Web)) { throw 'SiteGenie did not start. Check the backend and web windows for errors.' }
+if (-not (Test-BackendReady) -or -not (Test-Web)) { throw 'PageArc did not start. Check the backend and web terminal tabs for errors.' }
 Write-Host "SiteGenie is ready at $webUrl"
 if (-not $NoBrowser) { Start-Process $webUrl | Out-Null }

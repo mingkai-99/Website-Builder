@@ -1,20 +1,22 @@
 // Hero and About media controls share the builder's saved site draft.
 window.builderConcept=(()=>{
   const $=id=>document.getElementById(id);
-  const state={heroMedia:'photo',heroVideo:null,heroEligible:false,heroChosen:false,heroLayout:'type',aboutMedia:'photo',aboutCount:'one',aboutEligible:false,aboutVideo:null,sections:[]};
+  const state={heroMedia:'photo',heroVideo:null,heroEligible:false,heroChosen:false,heroLayout:'type',aboutMedia:'photo',aboutPosition:'right',aboutLayout:'split',aboutCount:'one',aboutEligible:false,aboutVideo:null,sections:[]};
   function draftMedia(){
     return {
       hero_media:state.heroMedia,hero_video_url:state.heroVideo?.url||'',about_count:state.aboutCount,
-      about:{media:state.aboutMedia,video_url:state.aboutVideo?.url||''},
-      about_sections:state.sections.map(({title,description,layout,media,image_url,video_url})=>({title,description,layout,media,image_url:image_url||'',video_url:video_url||''}))
+      about:{image_position:state.aboutPosition,media:state.aboutMedia,video_url:state.aboutVideo?.url||''},
+      about_sections:state.sections.map(({title,description,layout,image_position,media,image_url,video_url})=>({title,description,layout,image_position:image_position||'right',media,image_url:image_url||'',video_url:video_url||''}))
     };
   }
   const videoAllowed=()=>document.body?.dataset?.plan!=='basic';
   function loadFromSite(content){
-    if(!videoAllowed()){content={...content,hero_media:'photo',hero_video_url:'',about:{...content.about,media:'photo',video_url:''},about_sections:(content.about_sections||[]).map(section=>({...section,media:'photo',video_url:''}))};}
+    if(!videoAllowed()){content={...content,hero_media:'photo',hero_video_url:'',about:{...content.about,media:'photo',video_url:''},about_count:'one',about_sections:[]};}
     state.heroMedia=content.hero_media||'photo';
     state.heroVideo=content.hero_video_url?{url:content.hero_video_url,name:'Saved video'}:null;
     state.aboutMedia=content.about?.media||'photo';
+    state.aboutPosition=content.about?.image_position||'right';
+    state.aboutLayout=content.about_style||'split';
     state.aboutVideo=content.about?.video_url?{url:content.about.video_url,name:'Saved video'}:null;
     state.aboutCount=content.about_count||'one';
     state.sections=(content.about_sections||[]).map(section=>({...section}));
@@ -26,6 +28,8 @@ window.builderConcept=(()=>{
     if(typeof queuePreview==='function')queuePreview();
   }
   function updateFields(){
+    $('about-image-position').value=state.aboutPosition;
+    $('about-position-field').hidden=state.aboutLayout==='centered';
     const main=mainInfoMediaFor({hero_layout:state.heroLayout,template_progress:{hero:state.heroChosen}},state.heroMedia);
     $('concept-hero-photo-field').hidden=!main.photo;
     $('concept-hero-video-field').hidden=!main.video;
@@ -51,6 +55,7 @@ window.builderConcept=(()=>{
     state.heroChosen=Boolean(content.template_progress?.hero);
     state.heroLayout=content.hero_layout;
     state.aboutEligible=visible.about;
+    state.aboutLayout=content.about_style||'split';
     const hero=$('concept-hero-choice');
     hero.hidden=!visible.heroMedia;
     const about=$('concept-about-settings');
@@ -69,13 +74,14 @@ window.builderConcept=(()=>{
     const remove=document.createElement('button');remove.type='button';remove.className='text-button';remove.textContent='Remove';remove.onclick=()=>{state.sections.splice(index,1);renderSections();changed();};actions.append(remove);card.append(actions);
     const title=document.createElement('label');title.textContent='Heading';const titleInput=document.createElement('input');titleInput.maxLength=200;titleInput.value=section.title;titleInput.oninput=()=>{section.title=titleInput.value;changed();};title.append(titleInput);card.append(title);
     const story=document.createElement('label');story.textContent='Story';const storyInput=document.createElement('textarea');storyInput.rows=4;storyInput.value=section.description;storyInput.oninput=()=>{section.description=storyInput.value;changed();};story.append(storyInput);card.append(story);
-    const layout=document.createElement('label');layout.textContent='Layout';const select=document.createElement('select');for(const [value,text] of [['split','Side by side'],['centered','Centered']]){const option=document.createElement('option');option.value=value;option.textContent=text;select.append(option);}select.value=section.layout;select.onchange=()=>{section.layout=select.value;changed();};layout.append(select);card.append(layout);
+    const layout=document.createElement('label');layout.textContent='Layout';const select=document.createElement('select');for(const [value,text] of [['split','Side by side'],['centered','Centered']]){const option=document.createElement('option');option.value=value;option.textContent=text;select.append(option);}select.value=section.layout;select.onchange=()=>{section.layout=select.value;position.hidden=select.value==='centered';changed();};layout.append(select);card.append(layout);
+    const position=document.createElement('label');position.textContent='Image / video position';position.hidden=section.layout==='centered';const side=document.createElement('select');for(const [value,text] of [['right','Right'],['left','Left']]){const option=document.createElement('option');option.value=value;option.textContent=text;side.append(option);}side.value=section.image_position||'right';side.onchange=()=>{section.image_position=side.value;changed();};position.append(side);card.append(position);
     const media=document.createElement('label');media.textContent=videoAllowed()?'Photo or video':'Photo';const input=document.createElement('input');input.type='file';input.accept=videoAllowed()?'image/png,image/jpeg,image/webp,video/mp4,video/webm':'image/png,image/jpeg,image/webp';input.onchange=async()=>{const file=input.files[0];if(!file)return;try{if(file.type.startsWith('video/')){section.video_url=await uploadVideo(file);section.media='video';}else{section.image_url=await upload(file);section.media='photo';}renderSections();changed();message('About media uploaded. Select Save to keep this change.');}catch(error){input.value='';message(error.message,false);}};media.append(input);card.append(media);
     const name=document.createElement('small');name.textContent=section.media==='video'&&section.video_url?'Video selected':section.image_url?'Photo selected':'Choose a photo or video to show in this section.';card.append(name);
     return card;
   }
-  function renderSections(){const list=$('concept-about-sections');list.replaceChildren(...state.sections.map(sectionCard));$('concept-add-about').disabled=state.sections.length>=5;}
-  function addSection(){if(state.sections.length>=5)return;state.sections.push({title:'Another part of our story',description:'Share what makes this part of your business special.',layout:'split',media:'photo',image_url:'',video_url:''});renderSections();changed();}
+  function renderSections(){const list=$('concept-about-sections');list.replaceChildren(...state.sections.map(sectionCard));$('concept-add-about').disabled=!videoAllowed()||state.sections.length>=5;}
+  function addSection(){if(!videoAllowed()||state.sections.length>=5)return;state.sections.push({title:'Another part of our story',description:'Share what makes this part of your business special.',layout:'split',image_position:'right',media:'photo',image_url:'',video_url:''});renderSections();changed();}
   function setup(){
     const hero=document.querySelector('#panel-hero .concept-choice');hero.id='concept-hero-choice';
     $('hero-file').closest('.info-media-card').id='concept-hero-photo-field';
@@ -89,6 +95,7 @@ window.builderConcept=(()=>{
     document.querySelectorAll('[name="concept-about-media"]').forEach(input=>input.onchange=()=>{state.aboutMedia=input.value;changed();});
     document.querySelectorAll('[name="concept-about-count"]').forEach(input=>input.onchange=()=>{state.aboutCount=input.value;if(input.value==='multiple'&&!state.sections.length)addSection();changed();});
     $('concept-about-video').onchange=async event=>{const file=event.target.files[0];if(!file)return;try{state.aboutVideo={url:await uploadVideo(file),name:file.name};changed();message('About video uploaded. Select Save to keep this change.');}catch(error){event.target.value='';message(error.message,false);}};
+    $('about-image-position').onchange=event=>{state.aboutPosition=event.target.value;changed();};
     $('concept-add-about').onclick=addSection;
     updateFields();
   }
@@ -96,11 +103,6 @@ window.builderConcept=(()=>{
     const element=doc.createElement('video');element.src=file.url;element.playsInline=true;element.preload='metadata';element.setAttribute('playsinline','');
     if(background){element.className='concept-hero-video';element.autoplay=true;element.muted=true;element.loop=true;element.setAttribute('aria-hidden','true');}else element.controls=true;
     return element;
-  }
-  function fitHeroVideo(hero,clip){
-    const fit=()=>{if(clip.videoWidth>0&&clip.videoHeight>0)hero.style.aspectRatio=clip.videoWidth+' / '+clip.videoHeight;};
-    clip.addEventListener('loadedmetadata',fit);
-    fit();
   }
   function apply(frame,mode){
     if(mode!=='template')return;
@@ -111,8 +113,9 @@ window.builderConcept=(()=>{
     const hero=doc.querySelector('#home');
     if(hero&&state.heroEligible&&state.heroMedia==='video'){
       hero.classList.add('concept-video-hero');
+      frame.contentWindow?.sizeVideoHero?.();
       const file=mode==='info'?state.heroVideo:null;
-      if(file){const clip=video(doc,file,true);hero.prepend(clip);fitHeroVideo(hero,clip);}
+      if(file){const clip=video(doc,file,true);hero.prepend(clip);}
       else{
         hero.style.setProperty('--hero-photo',"url('/static/image-placeholder.svg')");
         const hint=doc.createElement('span');hint.className='concept-video-placeholder';hint.textContent=mode==='template'?'Video background preview':'Choose a video in Website info';hero.append(hint);
@@ -120,6 +123,7 @@ window.builderConcept=(()=>{
       if(hero.classList.contains('hero-split')||hero.classList.contains('hero-type')){hero.classList.remove('hero-split','hero-type');hero.classList.add('hero-full');}
     }
     const about=doc.querySelector('#about');if(!about)return;
+    about.classList.toggle('media-left',state.aboutPosition==='left');
     if(state.aboutEligible&&state.aboutMedia==='video'){
       const image=about.querySelector('.about-image');
       const clip=mode==='info'&&state.aboutVideo?video(doc,state.aboutVideo,false):doc.createElement('div');
@@ -128,9 +132,9 @@ window.builderConcept=(()=>{
       if(image)image.replaceWith(clip);else about.append(clip);
     }
     if(!state.aboutEligible||state.aboutCount!=='multiple')return;
-    const sections=mode==='template'?[{title:'Our journey',description:'A second section makes room for your people, values, or milestones.',layout:'split',file:null}]:state.sections;
+    const sections=mode==='template'?state.sections.map(section=>({...section,title:'Our journey',description:'A second section makes room for your people, values, or milestones.',file:null})):state.sections;
     for(const section of sections){
-      const wrap=doc.createElement('div');wrap.className='concept-about-extra '+(section.layout==='centered'?'centered':'');
+      const wrap=doc.createElement('div');wrap.className='concept-about-extra '+(section.layout==='centered'?'centered':'')+(section.image_position==='left'?' media-left':'');
       const copy=doc.createElement('div');copy.className='about-copy';const eyebrow=doc.createElement('p');eyebrow.className='eyebrow';eyebrow.textContent='MORE ABOUT US';const title=doc.createElement('h2');title.textContent=section.title||'Another part of our story';const story=doc.createElement('p');story.textContent=section.description||'Your story will appear here.';copy.append(eyebrow,title,story);wrap.append(copy);
       if(section.file?.type.startsWith('video/')){const clip=video(doc,section.file,false);clip.className='concept-about-video';wrap.append(clip);}else{const image=doc.createElement('img');image.src=section.file?.url||'/static/image-placeholder.svg';image.alt=section.title||'About section photo';wrap.append(image);}
       about.append(wrap);

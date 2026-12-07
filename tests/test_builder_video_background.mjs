@@ -10,3 +10,7 @@ test('published Main video is muted, looping, and behind the headline',()=>{
   assert.match(style,/\.site-body \.concept-hero-video\{[^}]*position:absolute/);
   assert.match(style,/\.site-body \.restaurant-hero\.concept-video-hero \.hero-copy\{[^}]*z-index:2/);
 });
+
+test('photo and video use the same home page sizing rules',()=>{
+  assert.doesNotMatch(style,/\.site-body\.nav-pages\.home-view \.restaurant-hero\.concept-video-hero\{/);
+});
