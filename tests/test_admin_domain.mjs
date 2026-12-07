@@ -31,7 +31,7 @@ test('admin sees setup progress and a retryable error instead of premature activ
   assert.doesNotMatch(fields.clients.innerHTML, /<small>Active<\/small>/);
 });
 
-test('premium draft shows a disabled activation button with prerequisites', () => {
+test('Basic draft shows a disabled activation button with prerequisites', () => {
   const fields = {
     'client-search': { value: '' }, 'client-status': { value: '' },
     count: { textContent: '' }, clients: { innerHTML: '' },
@@ -39,7 +39,7 @@ test('premium draft shows a disabled activation button with prerequisites', () =
   const context = vm.createContext({
     $: id => fields[id],
     allClients: [{ id: 2, name: 'Your Restaurant', owner_email: 'client@example.com', slug: 'your-restaurant',
-      plan: 'premium', template: 'fnb', hosting_provider: 'sitegenie', published: 0, custom_domain: null, domain_active: 0 }],
+      plan: 'basic', template: 'fnb', hosting_provider: 'sitegenie', published: 0, custom_domain: null, domain_active: 0 }],
     templateNames: { fnb: 'Food & beverage' }, hostLabel: value => value,
     escapeHtml: value => String(value),
     document: { querySelectorAll: () => [] },

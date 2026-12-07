@@ -207,7 +207,7 @@ def activate_published_domain(data, settings, fetch=fetch_status):
     try:
         with psycopg.connect(url) as connection:
             result = connection.execute(
-                "UPDATE sites SET domain_active=1 WHERE id=%s AND slug=%s AND published=1 AND custom_domain=%s AND plan='premium' RETURNING id",
+                "UPDATE sites SET domain_active=1 WHERE id=%s AND slug=%s AND published=1 AND custom_domain=%s RETURNING id",
                 (data["site_id"], data["slug"], data["domain"]),
             ).fetchone()
             if not result:

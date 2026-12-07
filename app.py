@@ -484,8 +484,7 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
             raise HTTPException(403, "Video requires Premium")
         if row["plan"] == "basic" and (content["theme"] == "custom" or content["promotion_enabled"]
                 or content["promotions"] or (isinstance(content["promotion"], dict) and content["promotion"].get("title")) or content["booking_enabled"] or content["booking_notice_days"]
-                or content["booking_whatsapp"] or content["career_enabled"] or content["careers"] or content["career_poster_url"]
-                or content["custom_domain"]):
+                or content["booking_whatsapp"] or content["career_enabled"] or content["careers"] or content["career_poster_url"]):
             raise HTTPException(403, "This setting requires Premium")
 
     def downgrade_to_basic(content):
@@ -500,7 +499,6 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
         content["career_enabled"] = False
         content["careers"] = []
         content["career_poster_url"] = ""
-        content["custom_domain"] = ""
         content["hero_media"] = "photo"
         content["hero_video_url"] = ""
         about = content.get("about") if isinstance(content.get("about"), dict) else {}
@@ -596,7 +594,7 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
         require(request, "admin")
         site = activation_site(site_id)
         if site["hosting_provider"] == "cloudflare":
-            if site["plan"] != "premium" or not site["published"] or not site["custom_domain"] or not DOMAIN_RE.fullmatch(site["custom_domain"]):
+            if not site["published"] or not site["custom_domain"] or not DOMAIN_RE.fullmatch(site["custom_domain"]):
                 raise HTTPException(409, "Save a valid custom domain and publish before activation")
             if read_publish_status(site_id).get("state") != "live":
                 raise HTTPException(409, "Publish the website to Cloudflare before activating its domain")
@@ -622,7 +620,7 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
                 raise HTTPException(409, "External hosting domain activation is not configured yet")
             if not site["published"] or not site["custom_domain"]:
                 raise HTTPException(409, "The restaurant must save its domain and publish before activation")
-            if site["plan"] != "premium" or not DOMAIN_RE.fullmatch(site["custom_domain"]):
+            if not DOMAIN_RE.fullmatch(site["custom_domain"]):
                 raise HTTPException(409, "The published domain is not valid for activation")
             try:
                 ipaddress.IPv4Address(os.getenv("SITEGENIE_PUBLIC_IPV4", ""))
@@ -1073,7 +1071,6 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
 
     def publish_locked(request, site_id):
         current = site_payload(get_site(site_id))
-        validate_plan_content(current, current)
         if not current["template_complete"]:
             raise HTTPException(400, "Finish and save your website template before publishing.")
         if not current["info_saved"]:

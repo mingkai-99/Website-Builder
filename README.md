@@ -12,7 +12,7 @@ A first working version of a multi-client website platform for F&B, product cata
 
 - Super admin login and client account creation with an industry template and plan
 - Separate client login and a shared template builder for theme, header, main, about, promotions, catalog, locations, booking or appointments, careers, and footer layout
-- Basic and Premium plans assigned when an admin creates a restaurant: Basic offers preset themes and the header, main, about, menu, locations, and footer sections; Premium unlocks custom theme, promotions, booking, careers, and custom domains
+- Basic and Premium plans assigned when an admin creates a restaurant: Basic offers preset themes and the header, main, about, menu, locations, and footer sections; Premium unlocks custom theme, promotions, booking, careers, video, and several About sections. Both plans can enter a custom domain and publish
 - Three coordinated visual themes plus a Custom colors option for brand and page background colors, and three hero compositions, with sample food photography in the preview
 - Dish menu layouts for lists and categories; uploaded menus can scroll, turn as facing pages, or show one portrait or landscape page at a time with arrows
 - Optional promotions with announcement, image banner, and offer card layouts; up to six offers with images, buttons, and optional dates
@@ -41,7 +41,7 @@ To run manually, start these commands in separate PowerShell windows:
 
 Open http://127.0.0.1:5174/login. The initial admin account is created only when the database has no admin. Sign in, create a restaurant, then sign out and use its owner account. Data and uploads are stored under data/. The fixed test credentials are only for local development; use separate credentials before exposing the app publicly.
 
-The local launcher reads the staging DNS destination from `deploy/staging/sitegenie-staging.env.example` unless `SITEGENIE_PUBLIC_IPV4` is already set. Restart the backend after changing this value. The Premium builder's URL / DNS record step always displays the A record type, destination IPv4, and 300-second TTL. Entering a custom domain completes the Name field and enables the copy button. For a manual backend launch, set `SITEGENIE_PUBLIC_IPV4` to the deployment's confirmed public IPv4 before starting Python (for example, `$env:SITEGENIE_PUBLIC_IPV4 = "165.22.99.184"` in PowerShell). If the value is missing or invalid, the builder asks the customer to contact the admin rather than showing a destination. This local display does not change DNS or configure HTTPS.
+The local launcher reads the staging DNS destination from `deploy/staging/sitegenie-staging.env.example` unless `SITEGENIE_PUBLIC_IPV4` is already set. Restart the backend after changing this value. The builder's URL / DNS record step on both plans always displays the A record type, destination IPv4, and 300-second TTL. Entering a custom domain completes the Name field and enables the copy button. For a manual backend launch, set `SITEGENIE_PUBLIC_IPV4` to the deployment's confirmed public IPv4 before starting Python (for example, `$env:SITEGENIE_PUBLIC_IPV4 = "165.22.99.184"` in PowerShell). If the value is missing or invalid, the builder asks the customer to contact the admin rather than showing a destination. This local display does not change DNS or configure HTTPS.
 
 ## PostgreSQL
 
@@ -76,7 +76,7 @@ The admin chooses one **Hosting provider** per client. Existing clients and API 
 3. Set `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with Cloudflare Pages Write permission as server secrets. Do not put the token in the client form or repository.
 4. Set `CLOUDFLARE_PROJECTS_JSON` to a JSON object mapping PageArc slugs to existing Pages project names, for example `{"kopi":"sitegenie-kopi"}`. Restart PageArc after changing these settings.
 5. Publish the client site. The admin list and client publish status show the Pages test URL after a successful upload. Check the actual Pages URL before connecting a client domain.
-6. For a Premium client domain, enter the `www` address in the builder and point its CNAME to the Pages hostname shown there. The admin selects **Approve & activate**; PageArc attaches the domain through the Pages API and checks its validation status. Share the custom domain only after the status becomes active.
+6. For a client domain on either plan, enter the `www` address in the builder and point its CNAME to the Pages hostname shown there. The admin selects **Approve & activate**; PageArc attaches the domain through the Pages API and checks its validation status. Share the custom domain only after the status becomes active.
 
 Cloudflare sites with booking or appointment enquiries must have a WhatsApp number before publishing. The exported form opens a prefilled, unsent WhatsApp message and makes no request to PageArc. The visitor must tap **Send**; the business confirms the enquiry in WhatsApp.
 
@@ -91,6 +91,6 @@ Hostinger deployment and domain activation are deferred. Its setup option remain
 
 ## Custom domain setup
 
-Premium customers enter their website address in the builder's **URL & website status** step. The builder shows plain-language steps: add one DNS record at the domain provider, redirect the bare domain to `www`, then wait for the admin to activate HTTPS. Set `SITEGENIE_CNAME_TARGET` to the hostname customers should point their `www` CNAME at (for example the staging or Cloudflare-fronted hostname). If it is unset, the builder falls back to an A record using `SITEGENIE_PUBLIC_IPV4`. Customer-owned droplet hosting has been removed.
+Customers on both plans enter their website address in the builder's **URL & website status** step. The builder shows plain-language steps: add one DNS record at the domain provider, redirect the bare domain to `www`, then wait for the admin to activate HTTPS. Set `SITEGENIE_CNAME_TARGET` to the hostname customers should point their `www` CNAME at (for example the staging or Cloudflare-fronted hostname). If it is unset, the builder falls back to an A record using `SITEGENIE_PUBLIC_IPV4`. Customer-owned droplet hosting has been removed.
 
 For sites served by PageArc itself, `SITEGENIE_API_BASE` can record WhatsApp attempts as `started`, and sites without a WhatsApp number keep the existing PageArc booking endpoint. Static exports do not call either endpoint.

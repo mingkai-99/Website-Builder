@@ -26,7 +26,7 @@
               <label>Business name<input name="name" required placeholder="Your business"></label>
               <label>Site address<input name="slug" required pattern="[a-z0-9-]+" placeholder="kopi-and-co"><small>Preview: /s/<span id="slug-preview">your-name</span></small></label>
               <label>Template<select name="template" id="template-select" required></select><small id="template-desc"></small></label>
-              <label>Plan<select name="plan" required><option value="basic">Basic</option><option value="premium">Premium</option></select><small>Basic includes preset themes and core pages. Premium includes promotions, booking or appointments, careers and custom domains.</small></label>
+              <label>Plan<select name="plan" required><option value="basic">Basic</option><option value="premium">Premium</option></select><small>Basic includes preset themes and core pages. Premium includes promotions, booking or appointments, careers, video and several About sections. Both plans support custom domains.</small></label>
               <label>Hosting provider<select name="hosting_provider" required><option value="cloudflare">Cloudflare</option><option value="hostinger">Hostinger</option></select><small>Choose one host for this client. External publishing needs account configuration before the site can go live there.</small></label>
               <label>Owner email<input name="email" type="email" required placeholder="owner@example.com"></label>
               <label>Initial password<input name="password" type="password" minlength="10" required></label>
@@ -40,7 +40,7 @@
               <label>Owner email<input name="email" type="email" required></label>
               <label>New password (optional)<input name="password" type="password" minlength="10" autocomplete="new-password" placeholder="Leave blank to keep current password"></label>
               <label>Plan<select name="plan" id="edit-client-plan-select"><option value="basic">Basic</option><option value="premium">Premium</option></select></label>
-              <p id="edit-client-plan-warning" class="muted" hidden>Switching to Basic clears custom theme, promotions, booking, careers, video, and custom domain. The client will need to review and save their website before publishing again.</p>
+              <p id="edit-client-plan-warning" class="muted" hidden>Switching to Basic clears custom theme, promotions, booking, careers, video, and extra About sections. The client will need to review and save their website before publishing again.</p>
               <div class="edit-client-details">
                 <div><strong>Site address</strong><output id="edit-client-slug"></output></div>
                 <div><strong>Template</strong><output id="edit-client-template"></output></div>
@@ -55,6 +55,6 @@
       </div>
     </div>
   </main>
-  <script src="/static/admin.js?v=20261207-2"></script>
+  <script src="/static/admin.js?v=20261207-4"></script>
 </body>
 </html>
