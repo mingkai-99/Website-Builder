@@ -69,7 +69,7 @@ function showPanel(name){
   document.body.classList.toggle('builder-info-step',currentStage==='info');
   document.querySelectorAll('.steps button').forEach(button=>button.classList.toggle('active',button.dataset.panel===name));
   document.querySelectorAll('.info-steps button').forEach(button=>button.classList.toggle('active',button.dataset.panel===name));
-  const showUrlSettings=name==='publish'&&currentStage==='publish'&&document.body.dataset.plan==='premium';
+  const showUrlSettings=name==='publish'&&currentStage==='publish';
   document.querySelectorAll('.builder-panel').forEach(panel=>panel.hidden=panel.id!=='panel-'+name&&!(showUrlSettings&&panel.id==='panel-settings'));
   if(name==='publish')updatePublishStatus();
   if(!document.querySelector('.builder-preview').hidden)updatePreviewScale();
@@ -108,14 +108,13 @@ function showStage(stage){
   document.querySelector('.steps').hidden=stage!=='template';
   document.querySelector('.info-steps').hidden=stage!=='info';
   if(stage==='info')renderInfoTabs();
-  const premium=document.body.dataset.plan==='premium';
-  const details={template:['WEBSITE TEMPLATE','Choose the visual design for your website.'],info:['WEBSITE INFO','Add the details customers will see.'],publish:premium?['URL & WEBSITE STATUS','Set your website address and publish your website.']:['WEBSITE STATUS','Finish your website, send it for review, and publish later updates.']};
+  const details={template:['WEBSITE TEMPLATE','Choose the visual design for your website.'],info:['WEBSITE INFO','Add the details customers will see.'],publish:['URL & WEBSITE STATUS','Set your website address and publish your website.']};
   $('stage-eyebrow').textContent=details[stage][0];
   $('stage-description').textContent=details[stage][1];
   $('site-title').textContent=details[stage][0].toLowerCase().replace(/^./,c=>c.toUpperCase());
   const saveLabels={template:'Save template',info:'Save info',publish:'Save changes'};
   $('save').textContent=saveLabels[stage]||'Save';
-  $('save').hidden=stage==='publish'&&!premium;
+  $('save').hidden=false;
   $('discard-changes').hidden=stage!=='template';
   $('reset-draft').hidden=stage!=='template';
   setPreviewPresentation();

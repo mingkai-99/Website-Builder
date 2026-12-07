@@ -53,13 +53,13 @@ function renderClients(){
     const siteStatus=!c.published?'Draft':c.publish_state==='failed'?'Publish failed':['building','uploading'].includes(c.publish_state)?'Publishing':awaitingAdmin?'Review ready':'Live';
     const domainNote=!c.published?'Not published':c.domain_active?'Domain live':progress[state]||'Awaiting admin approval';
     const missing=!c.custom_domain&&!c.published?'Add a custom domain and publish the review link':!c.custom_domain?'Add a custom domain in the website builder':!c.published?'Publish the review link first':'';
-    const action=c.plan==='premium'&&['sitegenie','cloudflare'].includes(c.hosting_provider)&&!c.domain_active?'<button class="text-button activate-domain" data-id="'+c.id+'"'+(busy||missing||c.publish_state==='failed'?' disabled':'')+'>'+(busy?'Activating…':state==='failed'?'Retry activation':'Approve & activate')+'</button>':'';
+    const action=['sitegenie','cloudflare'].includes(c.hosting_provider)&&!c.domain_active?'<button class="text-button activate-domain" data-id="'+c.id+'"'+(busy||missing||c.publish_state==='failed'?' disabled':'')+'>'+(busy?'Activating…':state==='failed'?'Retry activation':'Approve & activate')+'</button>':'';
     const editAction='<button class="text-button edit-client" data-id="'+c.id+'">Edit</button>';
     const filesAction=c.release_built_at?'<a href="/api/admin/clients/'+c.id+'/export.zip" download title="Generated '+escapeHtml(c.release_built_at)+'">Download files</a>':'';
     const detail=c.domain_setup_message?'<small>'+escapeHtml(c.domain_setup_message)+'</small>':'';
     const visit=c.published?'<a href="/s/'+encodeURIComponent(c.slug)+'" target="_blank" rel="noopener">'+(awaitingAdmin?'Review site ↗':'Open site ↗')+'</a>':'';
     const externalVisit=c.publish_state==='live'&&c.hosting_url?'<a href="'+escapeHtml(c.hosting_url)+'" target="_blank" rel="noopener">Open '+escapeHtml(hostLabel(c.hosting_provider))+' ↗</a>':'';
-    return '<tr><td><strong>'+escapeHtml(c.name)+'</strong><small>/s/'+escapeHtml(c.slug)+'</small></td><td>'+escapeHtml(c.owner_email||'-')+'</td><td>'+escapeHtml(templateNames[c.template]||c.template)+'</td><td>'+escapeHtml(c.plan==='basic'?'Basic':'Premium')+'</td><td>'+escapeHtml(hostLabel(c.hosting_provider))+'</td><td><span class="pill '+(siteStatus==='Live'?'live':'')+'">'+siteStatus+'</span></td><td>'+(c.custom_domain?escapeHtml(c.custom_domain)+'<small>'+domainNote+'</small>'+detail:'<span class="muted">-</span>')+(missing&&c.plan==='premium'?'<small>'+missing+'</small>':'')+'</td><td class="row-actions">'+editAction+visit+externalVisit+filesAction+action+'</td></tr>';
+    return '<tr><td><strong>'+escapeHtml(c.name)+'</strong><small>/s/'+escapeHtml(c.slug)+'</small></td><td>'+escapeHtml(c.owner_email||'-')+'</td><td>'+escapeHtml(templateNames[c.template]||c.template)+'</td><td>'+escapeHtml(c.plan==='basic'?'Basic':'Premium')+'</td><td>'+escapeHtml(hostLabel(c.hosting_provider))+'</td><td><span class="pill '+(siteStatus==='Live'?'live':'')+'">'+siteStatus+'</span></td><td>'+(c.custom_domain?escapeHtml(c.custom_domain)+'<small>'+domainNote+'</small>'+detail:'<span class="muted">-</span>')+(missing?'<small>'+missing+'</small>':'')+'</td><td class="row-actions">'+editAction+visit+externalVisit+filesAction+action+'</td></tr>';
   }).join(''):'<tr><td colspan="8" class="muted">'+(allClients.length?'No clients match.':'No clients yet.')+'</td></tr>';
   document.querySelectorAll('.edit-client').forEach(button=>button.onclick=()=>openEditClient(button.dataset.id));
   document.querySelectorAll('.activate-domain').forEach(button=>button.onclick=async()=>{
@@ -106,7 +106,7 @@ $('edit-client-form').onsubmit=async event=>{
   try{
     const data=Object.fromEntries(new FormData(form));
     const downgrading=allClients.find(item=>String(item.id)===editingClientId)?.plan==='premium'&&data.plan==='basic';
-    if(downgrading&&!window.confirm('Switch this client to Basic? Custom theme, promotions, booking, careers, video, and custom domain will be cleared from their saved website.'))return;
+    if(downgrading&&!window.confirm('Switch this client to Basic? Custom theme, promotions, booking, careers, video, and extra About sections will be cleared from their saved website.'))return;
     const response=await fetch('/api/admin/clients/'+id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
     const result=await response.json();
     $('edit-client-message').textContent=response.ok?'Client information saved.':result.detail||'Could not save client information';

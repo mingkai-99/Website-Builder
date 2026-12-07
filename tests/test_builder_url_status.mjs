@@ -34,9 +34,29 @@ test('Premium URL and website status share one navigation step and screen', () =
   assert.deepEqual(showStatus('premium').map(panel => panel.hidden), [false, false]);
 });
 
-test('Basic status screen does not show Premium DNS settings', () => {
-  assert.deepEqual(showStatus('basic').map(panel => panel.hidden), [true, false]);
+test('Basic status screen includes domain settings', () => {
+  assert.deepEqual(showStatus('basic').map(panel => panel.hidden), [false, false]);
 });
+
+for (const plan of ['basic', 'premium']) {
+  test(`${plan} can save domain changes in the publish stage`, () => {
+    const fields = new Map();
+    const stageStart = source.indexOf('function showStage(stage){');
+    const stageEnd = source.indexOf('\ndocument.querySelectorAll(\'[data-stage]\')', stageStart);
+    const context = vm.createContext({
+      document: { body: { dataset: { plan } }, querySelectorAll: () => [], querySelector: () => ({}) },
+      $: id => { if (!fields.has(id)) fields.set(id, {}); return fields.get(id); },
+      lockedStages: [], savedTemplateComplete: () => true, currentStage: 'template', previewVersion: 0,
+      previewTimer: null, clearTimeout() {}, setPreviewPresentation() {}, showPanel() {},
+      previewPresentation: () => ({ visible: false }),
+    });
+    vm.runInContext(source.slice(stageStart, stageEnd), context);
+    context.showStage('publish');
+    assert.equal(fields.get('save').hidden, false);
+    assert.equal(fields.get('save').textContent, 'Save changes');
+    assert.equal(fields.get('stage-eyebrow').textContent, 'URL & WEBSITE STATUS');
+  });
+}
 
 test('Premium publishing starts with status and reveals optional technical setup', () => {
   const settings = html.slice(html.indexOf('<section id="panel-settings"'), html.indexOf('<section id="panel-publish"'));

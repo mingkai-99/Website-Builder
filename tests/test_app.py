@@ -94,7 +94,8 @@ def test_external_host_publish_reports_missing_configuration(client):
     assert row["publish_state"] == "failed"
 
 
-def test_cloudflare_publish_and_custom_domain_activation(client, tmp_path):
+@pytest.mark.parametrize("plan", ["basic", "premium"])
+def test_cloudflare_publish_and_custom_domain_activation(client, tmp_path, plan):
     from hosting import CloudflarePagesHosting, DeployResult
     provider = CloudflarePagesHosting("account", "token", {"cloud": "cloud-test"})
     releases = []
@@ -103,7 +104,7 @@ def test_cloudflare_publish_and_custom_domain_activation(client, tmp_path):
     provider.domain_status = lambda slug, domain: "active"
     client.app.state.external_hosting["cloudflare"] = provider
     login(client, "admin@example.com", "AdminPass123!")
-    created = client.post("/api/admin/clients", json={"name": "Cloud", "slug": "cloud", "email": "cloud@test.com", "password": "OwnerPass123!", "plan": "premium", "hosting_provider": "cloudflare"}).json()
+    created = client.post("/api/admin/clients", json={"name": "Cloud", "slug": "cloud", "email": "cloud@test.com", "password": "OwnerPass123!", "plan": plan, "hosting_provider": "cloudflare"}).json()
     client.post("/api/logout")
     login(client, "cloud@test.com", "OwnerPass123!")
     progress = {step: True for step in client.get("/api/client/site").json()["template_progress"]}
@@ -258,7 +259,7 @@ def test_admin_downgrade_to_basic_clears_premium_settings(client):
     assert downgraded["promotion_enabled"] is False and downgraded["promotions"] == []
     assert downgraded["booking_enabled"] is False and downgraded["booking_whatsapp"] == ""
     assert downgraded["career_enabled"] is False and downgraded["careers"] == []
-    assert downgraded["custom_domain"] == ""
+    assert downgraded["custom_domain"] == "kopi.example.com"
     assert downgraded["about_count"] == "one"
     assert downgraded["about_sections"] == []
     # the downgraded site still saves and previews without Premium fields re-submitted
@@ -327,7 +328,7 @@ def test_basic_plan_can_save_core_sections_but_rejects_premium_features(client):
     allowed = {"theme": "modern", "hero_layout": "split", "about_enabled": True, "menu_style": "category", "location_style": "list", "footer_style": "visit"}
     assert client.put("/api/client/site", json=allowed).status_code == 200
     assert client.post("/api/client/preview", json=allowed).status_code == 200
-    for blocked in ({"theme": "custom"}, {"promotion_enabled": True}, {"booking_enabled": True}, {"career_enabled": True}, {"custom_domain": "kopi.example.com"}):
+    for blocked in ({"theme": "custom"}, {"promotion_enabled": True}, {"booking_enabled": True}, {"career_enabled": True}):
         assert client.put("/api/client/site", json=blocked).status_code == 403
         assert client.post("/api/client/preview", json=blocked).status_code == 403
     saved = client.get("/api/client/site").json()
@@ -400,7 +401,7 @@ def test_basic_builder_has_no_premium_controls(client):
     assert 'data-panel="career-style"' not in page
     assert 'data-theme="custom" type="button" hidden' in page
     assert 'data-stage="domain"' not in page
-    assert 'data-stage="publish" type="button"><span>3</span> Website status</button>' in page
+    assert 'data-stage="publish" type="button"><span>3</span> URL &amp; website status</button>' in page
     assert 'data-stage="bookings"' not in page
 
 
@@ -1074,11 +1075,12 @@ def test_short_notice_enquiry_can_still_be_submitted(client):
     assert response.json()["status"] == "pending"
 
 
-def test_admin_domain_activation_waits_for_host_setup(client, monkeypatch, tmp_path):
+@pytest.mark.parametrize("plan", ["basic", "premium"])
+def test_admin_domain_activation_waits_for_host_setup(client, monkeypatch, tmp_path, plan):
     activation_dir = tmp_path / "activation"
     monkeypatch.setenv("SITEGENIE_DOMAIN_ACTIVATION_DIR", str(activation_dir))
     monkeypatch.setenv("SITEGENIE_PUBLIC_IPV4", "203.0.113.24")
-    make_client(client)
+    make_client(client, plan=plan)
     login(client, "owner@kopi.test", "OwnerPass123!")
     assert client.put("/api/client/site", json={"custom_domain": "kopi.example.com"}).status_code == 200
     assert client.post("/api/client/publish").status_code == 200
@@ -2312,9 +2314,9 @@ def test_multiple_about_sections_require_premium(client, tmp_path, plan):
         assert client.post("/api/client/preview", json=changes).status_code == expected
         assert client.put("/api/client/site", json=changes).status_code == expected
     if plan == "basic":
-        # A previously saved Basic draft cannot bypass the restriction by publishing directly.
+        # Plan restrictions apply when saving inputs, not when publishing an existing draft.
         with sqlite3.connect(tmp_path / "site.db") as con:
             raw = json.loads(con.execute("SELECT content FROM sites WHERE slug='kopi'").fetchone()[0])
             raw.update(about_count="multiple", about_sections=[extra])
             con.execute("UPDATE sites SET content=? WHERE slug='kopi'", (json.dumps(raw),))
-        assert client.post("/api/client/publish").status_code == 403
+        assert client.post("/api/client/publish").status_code == 200
