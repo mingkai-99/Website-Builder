@@ -7,7 +7,7 @@ TEMPLATE_STEPS = ("header", "hero", "about", "promotion", "menu", "location", "b
 FNB_DEFAULTS = {
     "template_progress": {step: step in ("about", "promotion", "booking", "career") for step in TEMPLATE_STEPS},
     "template_complete": False, "info_saved": False,
-    "business_name": "", "description": "", "phone": "", "contact_email": "", "logo_url": "", "hero_url": "", "menu_style": "list", "menu_hover_effect": "none", "menu_flip_effect": "page",
+    "business_name": "", "description": "", "phone": "", "contact_email": "", "logo_url": "", "hero_url": "", "hero_media": "photo", "hero_video_url": "", "menu_style": "list", "menu_hover_effect": "none", "menu_flip_effect": "page",
     "show_photos": True, "grid_columns": 1, "flip_pages": "category", "category_view": "tabs", "menu_source": "items", "menu_source_selected": False, "menu_orientation": "", "menu_pages": [], "menu_has_cover": False,
     "booking_enabled": False, "booking_whatsapp": "", "career_enabled": False, "about_enabled": False, "locations": [], "menu": [], "custom_domain": "",
     "header_style": "left", "navigation_mode": "single", "location_style": "map", "footer_style": "simple",
@@ -21,7 +21,7 @@ FNB_DEFAULTS = {
     "custom_hero_background": "gradient", "hero_overlay": 60,
     "page_background_mode": "color", "background_image_url": "", "background_overlay": 80,
     "promotion_enabled": False, "promotion_style": "announcement", "promotions": [],
-    "promotion": {"title": "", "description": ""}, "about": {"title": "", "description": "", "image_url": ""}, "careers": [],
+    "promotion": {"title": "", "description": ""}, "about": {"title": "", "description": "", "image_url": "", "media": "photo", "video_url": ""}, "about_count": "one", "about_sections": [], "careers": [],
     "social_links": {},
 }
 

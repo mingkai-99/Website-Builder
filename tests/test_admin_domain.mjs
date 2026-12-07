@@ -18,7 +18,7 @@ test('admin sees setup progress and a retryable error instead of premature activ
     $: id => fields[id],
     allClients: [{ id: 1, name: 'Kopi', owner_email: 'owner@example.com', slug: 'kopi', plan: 'premium',
       template: 'fnb', hosting_provider: 'sitegenie', published: 1, custom_domain: 'kopi.example.com', domain_active: 0,
-      domain_setup_state: 'failed', domain_setup_message: 'DNS A record must point to SiteGenie' }],
+      domain_setup_state: 'failed', domain_setup_message: 'DNS A record must point to PageArc' }],
     templateNames: { fnb: 'Food & beverage' }, hostLabel: value => value,
     escapeHtml: value => String(value),
     document: { querySelectorAll: () => [] },
@@ -26,7 +26,7 @@ test('admin sees setup progress and a retryable error instead of premature activ
   vm.runInContext(source.slice(start, end), context);
   context.renderClients();
   assert.match(fields.clients.innerHTML, /Approve & activate|Retry activation/);
-  assert.match(fields.clients.innerHTML, /DNS A record must point to SiteGenie/);
+  assert.match(fields.clients.innerHTML, /DNS A record must point to PageArc/);
   assert.match(fields.clients.innerHTML, /Review site ↗/);
   assert.doesNotMatch(fields.clients.innerHTML, /<small>Active<\/small>/);
 });

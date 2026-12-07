@@ -17,9 +17,27 @@ const progressKeys=['header','hero','about','promotion','menu','location','booki
 const industry=window.SITE_INDUSTRY||'fnb';
 const catalogItem=industry==='products'?'product':industry==='services'?'service':'dish';
 const catalogTitle=industry==='products'?'Products':industry==='services'?'Services':'Menu';
+function mainSizeForLayout(layout,current){
+  return current||(layout==='full'?'wide':'card');
+}
 function templateChosen(key){return Boolean(site.template_progress?.[key]);}
+function menuSettingsVisible(content){return Boolean(content.menu_source_selected&&content.menu_source==='items'&&content.template_progress?.menu);}
 function chooseTemplate(key){site.template_progress??=Object.fromEntries(progressKeys.map(step=>[step,true]));site.template_progress[key]=true;}
 const infoPanels=['content','hero-content','about','promotion','menu','locations','reservation','careers','footer-content'];
+function infoPanelVisible(name,content){
+  const rules={
+    'hero-content':['hero'],about:['about','about_enabled'],promotion:['promotion','promotion_enabled'],
+    menu:['menu'],locations:['location'],reservation:['booking','booking_enabled'],
+    careers:['career','career_enabled'],'footer-content':['footer']
+  };
+  if(name==='content')return true;
+  const [progress,enabled]=rules[name]||[];
+  return Boolean(progress&&content.template_progress?.[progress]&&(!enabled||content[enabled]));
+}
+function renderInfoTabs(){
+  if(!site)return;
+  document.querySelectorAll('.info-steps button').forEach(button=>{button.hidden=!infoPanelVisible(button.dataset.panel,site);});
+}
 let activePreviewFrame=$('live-preview-frame');
 let nextPreviewFrame=$('next-preview-frame');
 function message(text,ok=true){$('save-message').textContent=text;$('save-message').className=ok?'success':'error';}
@@ -44,6 +62,7 @@ function scrollToOptionSettings(id){
   container.scrollTo({top:(mobile?window.scrollY:editor.scrollTop)+offset,behavior});
 }
 function showPanel(name){
+  if(currentStage==='info'&&!infoPanelVisible(name,site))name='content';
   currentPanel=name;
   document.querySelector('.builder-editor').scrollTop=0;
   document.body.classList.toggle('builder-template-step',currentStage==='template');
@@ -54,7 +73,6 @@ function showPanel(name){
   document.querySelectorAll('.builder-panel').forEach(panel=>panel.hidden=panel.id!=='panel-'+name&&!(showUrlSettings&&panel.id==='panel-settings'));
   if(name==='publish')updatePublishStatus();
   if(!document.querySelector('.builder-preview').hidden)updatePreviewScale();
-  if(name==='bookings')loadBookings();
   if(!document.querySelector('.builder-preview').hidden)focusPreview();
 }
 document.querySelectorAll('.steps button').forEach(button=>button.onclick=()=>showPanel(button.dataset.panel));
@@ -69,12 +87,12 @@ function setPreviewPresentation(){
   document.body.classList.toggle('builder-preview-hidden',!view.visible);
   preview.classList.toggle('docked-preview',view.docked);
   document.body.classList.toggle('info-preview-open',view.docked);
-  $('preview-heading').textContent=view.mode==='template'?'Template example':'Your website preview';
-  $('preview-description').textContent=view.mode==='template'?'Example content shows your design choices. Website info does not appear here.':'Updates as you edit, including uploaded images. Save and publish when you are ready.';
+  $('preview-heading').textContent=view.mode==='template'?'Preview template':'Your website preview';
+  $('preview-description').textContent=view.mode==='template'?'Example content shows your design choices. Website info does not appear here.':'Updates as you edit, including videos and extra About sections. Save and publish when ready.';
   $('open-preview-tab').hidden=!view.docked;
   if(view.visible&&lastPreviewMode!==view.mode){
     for(const frame of [activePreviewFrame,nextPreviewFrame]){frame.classList.remove('active');frame.setAttribute('aria-hidden','true');frame.tabIndex=-1;}
-    $('preview-status').textContent=view.mode==='template'?'Preparing template example...':'Preparing your website preview...';
+    $('preview-status').textContent=view.mode==='template'?'Preparing preview template...':'Preparing your website preview...';
   }
   if(view.visible)updatePreviewScale();
 }
@@ -89,41 +107,33 @@ function showStage(stage){
   document.querySelectorAll('[data-stage]').forEach(button=>button.classList.toggle('active',button.dataset.stage===stage));
   document.querySelector('.steps').hidden=stage!=='template';
   document.querySelector('.info-steps').hidden=stage!=='info';
+  if(stage==='info')renderInfoTabs();
   const premium=document.body.dataset.plan==='premium';
-  const details={template:['WEBSITE TEMPLATE','Choose the visual design for your website.'],info:['WEBSITE INFO','Add the details customers will see.'],publish:premium?['URL & WEBSITE STATUS','Set your website address and publish your website.']:['WEBSITE STATUS','Finish your website, send it for review, and publish later updates.'],bookings:[industry==='services'?'APPOINTMENT REQUESTS':'BOOKING REQUESTS','Manage requests from your customers.']};
+  const details={template:['WEBSITE TEMPLATE','Choose the visual design for your website.'],info:['WEBSITE INFO','Add the details customers will see.'],publish:premium?['URL & WEBSITE STATUS','Set your website address and publish your website.']:['WEBSITE STATUS','Finish your website, send it for review, and publish later updates.']};
   $('stage-eyebrow').textContent=details[stage][0];
   $('stage-description').textContent=details[stage][1];
   $('site-title').textContent=details[stage][0].toLowerCase().replace(/^./,c=>c.toUpperCase());
   const saveLabels={template:'Save template',info:'Save info',publish:'Save changes'};
   $('save').textContent=saveLabels[stage]||'Save';
-  $('save').hidden=(stage==='publish'&&!premium)||(stage==='bookings'&&!hasUnsavedChanges());
+  $('save').hidden=stage==='publish'&&!premium;
   $('discard-changes').hidden=stage!=='template';
   $('reset-draft').hidden=stage!=='template';
   setPreviewPresentation();
-  showPanel(({template:'header',info:'content',publish:'publish',bookings:'bookings'})[stage]);
+  showPanel(({template:'header',info:'content',publish:'publish'})[stage]);
   if(previewPresentation(stage).visible)queuePreview();
 }
 document.querySelectorAll('[data-stage]').forEach(button=>button.onclick=()=>showStage(button.dataset.stage));
 function renderMenuChoiceImages(){
-  for(const style of ['list','category']){
-    const picture=document.querySelector('.style-card[data-style="'+style+'"] picture');
-    picture.closest('.style-card').classList.toggle('dish-photo-choice',site.menu_source==='items'&&site.show_photos);
-    const base=style==='list'?(site.menu_source==='upload'?'/static/menu-upload-list':site.show_photos?'/static/menu-dishes-grid':'/static/menu-list'):'/static/menu-'+style+(site.show_photos?'-photo':'');
-    const source=picture.querySelector('source');
-    const image=picture.querySelector('img');
-    const version=style==='category'&&site.show_photos?'?v=20261127-17':'';
-    if(source.getAttribute('srcset')!==base+'-large.svg'+version)source.srcset=base+'-large.svg'+version;
-    if(image.getAttribute('src')!==base+'.svg'+version)image.src=base+'.svg'+version;
-    if(style==='list'){
-      const card=picture.closest('.style-card');
-      const upload=site.menu_source==='upload';
-      image.alt=upload?'Example of uploaded '+catalogTitle.toLowerCase()+' pages shown one after another':'Example of '+(industry==='fnb'?'dishes':catalogTitle.toLowerCase())+' shown as one scrolling list';
-      card.querySelector('strong').textContent=upload?'Scrolling pages':'List';
-      card.querySelector('span').textContent=upload?'Uploaded '+catalogTitle.toLowerCase()+' pages shown one after another.':'Everything on one scrolling page.';
-    }
-  }
+  const card=document.querySelector('.style-card[data-style="list"]');
+  const upload=site.menu_source==='upload';
+  card.querySelector('img').src=upload?'/static/template-icons/list.svg':'/static/template-icons/cards.svg';
+  card.querySelector('strong').textContent=upload?'Scrolling pages':'List';
+  card.querySelector('span').textContent=upload?'Uploaded '+catalogTitle.toLowerCase()+' pages shown one after another.':'Everything on one scrolling page.';
 }
+const stepProgressKeys={header:'header',hero:'hero','about-style':'about','promotion-style':'promotion',style:'menu','location-style':'location','booking-style':'booking','career-style':'career',footer:'footer',theme:'theme'};
+function updateRequiredTags(){document.querySelectorAll('.steps button').forEach(button=>{const key=stepProgressKeys[button.dataset.panel];if(!key)return;const required=!templateChosen(key);let tag=button.querySelector('.required-tag');if(required&&!tag){tag=document.createElement('em');tag.className='required-tag';tag.textContent='Required';button.appendChild(tag);}else if(!required&&tag)tag.remove();button.classList.toggle('step-required',required);});}
 function renderStyle(){
+  updateRequiredTags();
   document.querySelectorAll('.visual-choice-card[data-theme]').forEach(card=>{const active=templateChosen('theme')&&card.dataset.theme===site.theme;card.classList.toggle('active',active);card.setAttribute('aria-pressed',active?'true':'false');});
   const customThemeCard=document.querySelector('.visual-choice-card[data-theme="custom"]');
   customThemeCard.setAttribute('aria-controls','custom-color-controls');
@@ -178,9 +188,10 @@ function renderStyle(){
   $('page-background-image-field').hidden=!site.background_image_url;
   if(site.background_image_url)$('page-background-preview').src=site.background_image_url;
   else $('page-background-preview').removeAttribute('src');
-  const sizeSettings=$('hero-size-settings');
-  document.querySelector('.visual-choice-card[data-hero-layout="'+site.hero_layout+'"]').after(sizeSettings);
-  sizeSettings.hidden=!templateChosen('hero');
+  const settings=$('hero-settings');
+  const card=document.querySelector('.visual-choice-card[data-hero-layout="'+site.hero_layout+'"]');
+  card.after(settings);
+  settings.hidden=!templateChosen('hero');
   document.querySelector('[name="hero-size"][value="'+(site.hero_size||(site.hero_layout==='full'?'wide':'card'))+'"]').checked=true;
   document.querySelectorAll('.visual-choice-card[data-hero-layout]').forEach(card=>{const active=templateChosen('hero')&&card.dataset.heroLayout===site.hero_layout;card.classList.toggle('active',active);card.setAttribute('aria-pressed',active?'true':'false');});
   renderMenuChoiceImages();
@@ -204,6 +215,7 @@ function renderStyle(){
   document.querySelectorAll('[name="about-enabled-choice"]').forEach(input=>input.checked=input.value===(site.about_enabled?'yes':'no'));
   document.querySelectorAll('[name="promotion-enabled-choice"]').forEach(input=>input.checked=input.value===(site.promotion_enabled?'yes':'no'));
   $('about-style-options').hidden=!site.about_enabled;
+  $('concept-about-choice').hidden=!site.about_enabled;
   $('about-disabled-note').hidden=site.about_enabled;
   $('promotion-style-options').hidden=!site.promotion_enabled;
   $('promotion-disabled-note').hidden=site.promotion_enabled;
@@ -211,14 +223,16 @@ function renderStyle(){
   $('career-style-options').hidden=!site.career_enabled;
   $('booking-disabled-note').hidden=site.booking_enabled;
   $('career-disabled-note').hidden=site.career_enabled;
+  renderInfoTabs();
   $('style-settings-title').textContent=({list:'List',flip:'Flipbook',category:'Category',single:'One page at a time'})[site.menu_style]+' settings';
   const uploadMenu=site.menu_source==='upload';
-  $('menu-layout-settings').hidden=!site.menu_source_selected||uploadMenu;
+  $('menu-layout-settings').hidden=!menuSettingsVisible(site);
   $('menu-layout-settings').querySelector('.settings-row').hidden=uploadMenu;
   $('menu-layout-settings').querySelector('p.muted').textContent='Hover over an item in the preview to try the effect. On phones, the layout adjusts to one column for readability.';
   $('grid-label').hidden=uploadMenu;
   $('menu-hover-effect').value=site.menu_hover_effect;
   $('menu-hover-effect').closest('label').hidden=uploadMenu;
+  window.builderConcept?.renderOptions(site);
 }
 document.querySelectorAll('.style-card').forEach(card=>card.onclick=()=>{site.menu_style=card.dataset.style;chooseTemplate('menu');renderStyle();renderMenuPages();scrollToOptionSettings('menu-layout-settings');message(catalogTitle+' layout changed. Select Save to keep this change.');queuePreview();});
 $('hide-photos').onchange=event=>{site.show_photos=!event.target.checked;renderMenuChoiceImages();queuePreview();};
@@ -255,13 +269,13 @@ document.querySelectorAll('[name="page-background-mode"]').forEach(input=>input.
 $('background-overlay').onfocus=()=>revealThemePreview('background_color');
 $('background-overlay').oninput=event=>{site.background_overlay=100-Number(event.target.value);$('background-overlay-value').value=event.target.value+'%';revealThemePreview('background_color');queuePreview();};
 document.querySelectorAll('[name="hero-size"]').forEach(input=>input.onchange=()=>{site.hero_size=input.value;message('Main section size changed. Select Save to keep this change.');queuePreview();});
-document.querySelectorAll('.visual-choice-card[data-hero-layout]').forEach(card=>card.onclick=()=>{site.hero_layout=card.dataset.heroLayout;chooseTemplate('hero');renderStyle();scrollToOptionSettings('hero-size-settings');message('Main layout changed. Select Save to keep this change.');queuePreview();});
+document.querySelectorAll('.visual-choice-card[data-hero-layout]').forEach(card=>card.onclick=()=>{site.hero_layout=card.dataset.heroLayout;site.hero_size=mainSizeForLayout(site.hero_layout,site.hero_size);chooseTemplate('hero');renderStyle();scrollToOptionSettings('hero-settings');message('Main layout changed. Select Save to keep this change.');queuePreview();});
 document.querySelectorAll('.header-card').forEach(card=>card.onclick=()=>{site.header_style=card.dataset.header;chooseTemplate('header');renderStyle();scrollToOptionSettings('navigation-settings');message('Header layout changed. Select Save to keep this change.');queuePreview();});
 document.querySelectorAll('.location-style-card').forEach(card=>card.onclick=()=>{site.location_style=card.dataset.locationStyle;chooseTemplate('location');renderStyle();message('Location layout changed. Select Save to keep this change.');queuePreview();});
 document.querySelectorAll('.footer-style-card').forEach(card=>card.onclick=()=>{site.footer_style=card.dataset.footerStyle;chooseTemplate('footer');renderStyle();message('Footer layout changed. Select Save to keep this change.');queuePreview();});
 document.querySelectorAll('.feature-style-card[data-booking-style]').forEach(card=>card.onclick=()=>{site.booking_style=card.dataset.bookingStyle;chooseTemplate('booking');renderStyle();message('Booking layout changed. Select Save to keep this change.');queuePreview();});
 document.querySelectorAll('.feature-style-card[data-career-style]').forEach(card=>card.onclick=()=>{collectCareers();site.career_style=card.dataset.careerStyle;chooseTemplate('career');renderStyle();renderCareers();message('Careers layout changed. Select Save to keep this change.');queuePreview();});
-document.querySelectorAll('.feature-style-card[data-about-style]').forEach(card=>card.onclick=()=>{site.about_style=card.dataset.aboutStyle;chooseTemplate('about');renderStyle();queuePreview();});
+document.querySelectorAll('.feature-style-card[data-about-style]').forEach(card=>card.onclick=()=>{site.about_style=card.dataset.aboutStyle;chooseTemplate('about');renderStyle();scrollToOptionSettings('concept-about-settings');queuePreview();});
 document.querySelectorAll('.feature-style-card[data-promotion-style]').forEach(card=>card.onclick=()=>{site.promotion_style=card.dataset.promotionStyle;chooseTemplate('promotion');renderStyle();queuePreview();});
 document.querySelectorAll('[name="about-enabled-choice"]').forEach(input=>input.onchange=()=>{site.about_enabled=input.value==='yes';site.template_progress.about=!site.about_enabled;renderStyle();queuePreview();});
 document.querySelectorAll('[name="promotion-enabled-choice"]').forEach(input=>input.onchange=()=>{site.promotion_enabled=input.value==='yes';site.template_progress.promotion=!site.promotion_enabled;renderStyle();queuePreview();});
@@ -407,7 +421,9 @@ function renderSocialLinks(){
 function collectDraft(){
   const draft=collectTemplateDraft();
   collectCareers();collectLocations();collectPromotions();
-  Object.assign(draft,{business_name:$('business-name').value,description:$('description').value,phone:$('phone').value,contact_email:$('contact-email').value.trim(),booking_whatsapp:$('booking-whatsapp').value.trim(),logo_url:site.logo_url,hero_url:site.hero_url,menu:site.menu,menu_source:site.menu_source,menu_pages:site.menu_pages,locations:site.locations,careers:site.careers,promotions:site.promotions,promotion:site.promotion,about:{title:$('about-title').value,description:$('about-description').value,image_url:site.about.image_url},social_links:collectSocialLinks(),custom_domain:$('custom-domain').value});
+  const media=window.builderConcept.draftMedia();
+  Object.assign(draft,{business_name:$('business-name').value,description:$('description').value,phone:$('phone').value,contact_email:$('contact-email').value.trim(),booking_whatsapp:$('booking-whatsapp').value.trim(),logo_url:site.logo_url,hero_url:site.hero_url,hero_media:media.hero_media,hero_video_url:media.hero_video_url,menu:site.menu,menu_source:site.menu_source,menu_pages:site.menu_pages,locations:site.locations,careers:site.careers,promotions:site.promotions,promotion:site.promotion,about:{title:$('about-title').value,description:$('about-description').value,image_url:site.about.image_url,...media.about},about_count:media.about_count,about_sections:media.about_sections,social_links:collectSocialLinks(),custom_domain:$('custom-domain').value});
+  Object.assign(site,{hero_media:draft.hero_media,hero_video_url:draft.hero_video_url,about:draft.about,about_count:draft.about_count,about_sections:draft.about_sections});
   site.business_name=draft.business_name;
   if(draft.business_name.trim())site.name=draft.business_name.trim();
   return draft;
@@ -506,6 +522,7 @@ async function refreshPreview(){
       if(version!==previewVersion)return;
       frame.onload=null;
       syncThemeSwatches(frame);
+      window.builderConcept?.apply(frame,mode);
       focusPreview(frame);
       frame.classList.add('active');
       frame.removeAttribute('aria-hidden');
@@ -516,7 +533,7 @@ async function refreshPreview(){
       nextPreviewFrame=activePreviewFrame;
       activePreviewFrame=frame;
       lastPreviewMode=mode;
-      $('preview-status').textContent=mode==='template'?'Template example updated.':'Preview updated with your current edits.';
+      $('preview-status').textContent=mode==='template'?'Preview template updated.':'Preview updated with your current edits.';
     };
     frame.srcdoc=html;
   }catch(error){
@@ -528,12 +545,13 @@ async function refreshPreview(){
   }
 }
 async function upload(file){if(!file)throw Error('Choose an image first.');const form=new FormData();form.append('file',file);const r=await fetch('/api/client/upload',{method:'POST',body:form});const d=await r.json();if(!r.ok)throw Error(d.detail||'Upload failed');return d.url;}
-async function load(){
+async function uploadVideo(file){if(!file)throw Error('Choose a video first.');const form=new FormData();form.append('file',file);const r=await fetch('/api/client/video',{method:'POST',body:form});const d=await r.json();if(!r.ok)throw Error(d.detail||'Video upload failed');return d.url;}
+async function load(url='/api/client/site'){
   let r;
-  try{r=await fetch('/api/client/site');}catch{ $('preview-status').textContent='Backend restarting. Reconnecting...';setTimeout(load,1000);return;}
-  if([502,503,504].includes(r.status)){ $('preview-status').textContent='Backend restarting. Reconnecting...';setTimeout(load,1000);return;}
+  try{r=await fetch(url);}catch{ $('preview-status').textContent='Backend restarting. Reconnecting...';setTimeout(()=>load(url),1000);return;}
+  if([502,503,504].includes(r.status)){ $('preview-status').textContent='Backend restarting. Reconnecting...';setTimeout(()=>load(url),1000);return;}
   if(r.status===401||r.status===403){location.href='/login';return;}
-  if(!r.ok){$('preview-status').textContent='Could not load your site. Retrying...';setTimeout(load,1500);return;}
+  if(!r.ok){$('preview-status').textContent='Could not load your site. Retrying...';setTimeout(()=>load(url),1500);return;}
   site=await r.json();
   site.navigation_mode=site.navigation_mode||'single';
   site.theme=site.theme||'warm';
@@ -578,6 +596,7 @@ async function load(){
   site.footer_style=site.footer_style||'simple';
   site.about_style=site.about_style||'split';
   site.about=site.about||{title:'',description:'',image_url:''};
+  window.builderConcept.loadFromSite(site);
   site.promotion=site.promotion||{title:'',description:''};
   site.promotion_style=site.promotion_style||'announcement';
   site.promotions=site.promotions||[];
@@ -639,8 +658,8 @@ function updateDnsRecord(){
   if($('dns-simple-instruction'))$('dns-simple-instruction').textContent=ready&&target?(cname?`Ask your domain provider to add a CNAME record so ${domain} points to ${target}. Copy the details below to send to them.`:`Ask your domain provider to point ${domain} to ${target}. Copy the details below to send to them.`):'';
   if($('dns-type'))$('dns-type').textContent=type;
   $('dns-host-hint').textContent=!ready?'Enter your custom domain above to complete this record.':domain.startsWith('www.')?'If your DNS provider asks for a short Host or Name, enter www in the DNS zone '+domain.slice(4)+'.':cname?'If this is your bare domain, most providers cannot add a CNAME there. Use www.'+domain+' as your website address instead, then redirect '+domain+' to it.':'If this is the root domain in your DNS provider, enter @ for Host or Name. For another subdomain, enter its label relative to your DNS zone; the resulting full name must match '+domain+'.';
-  if($('dns-heading'))$('dns-heading').textContent='Point your address to SiteGenie';
-  if($('dns-publish-help'))$('dns-publish-help').textContent='Publish your public SiteGenie review link after entering the domain. Your admin reviews that link, then sets up HTTPS and activates the custom domain. DNS changes can take from a few minutes up to 24 hours to appear.';
+  if($('dns-heading'))$('dns-heading').textContent='Point your address to PageArc';
+  if($('dns-publish-help'))$('dns-publish-help').textContent='Publish your public PageArc review link after entering the domain. Your admin reviews that link, then sets up HTTPS and activates the custom domain. DNS changes can take from a few minutes up to 24 hours to appear.';
 }
 function updateSetupGuide(){
   if($('custom-domain').value.trim()||site.custom_domain)$('custom-domain-setup').open=true;
@@ -693,13 +712,12 @@ async function pollPublishStatus(){
 function updatePublishStatus(){
   const awaitingAdmin=Boolean(site.custom_domain&&!site.domain_active);
   if($('website-summary')){
-    $('website-summary').textContent=!site.published?'Your website is a draft. Check your details, then publish when ready.':awaitingAdmin?'Your SiteGenie review link is ready. Add the address record at your domain provider; your admin then turns on your domain.':(site.custom_domain?'Your website is live on your own address.':'Your latest version is on the preview link. Add your own website address to put it on the web.');
+    $('website-summary').textContent=!site.published?'Your website is a draft. Check your details, then publish when ready.':awaitingAdmin?'Your PageArc review link is ready. Add the address record at your domain provider; your admin then turns on your domain.':(site.custom_domain?'Your website is live on your own address.':'Your latest version is on the preview link. Add your own website address to put it on the web.');
   }
   $('publish-heading').textContent=site.custom_domain?(site.domain_active?'Update your live website':site.published?'Waiting for domain activation':'Finish your website'):(site.published?'Update your live website':'Finish your website');
-  $('publish-intro').textContent=site.custom_domain?(site.domain_active?'Edit your website or upload a new menu, save the draft, then click Update live website. Changes go live without another admin approval.':site.published?'Your finished website is available on the public SiteGenie review link. You can make changes and update that link while your admin reviews it.':'Complete your template, add your business details and menu, and check the draft preview. When the website is finished, publish its public SiteGenie review link for your admin.'):(site.published?'Edit your website or upload a new menu, save the draft, then click Update live website.':'Complete your template, add your business details and menu, and check the draft preview before publishing.');
-  $('publish-next-step').textContent=site.custom_domain?(site.domain_active?'Your custom domain is active. The site shown there is the latest version you published.':site.published?'Next: your admin checks the review link and DNS, then activates HTTPS and your custom domain. That reviewed version becomes live on your domain.':'Next: point your domain to SiteGenie using the DNS record in step 3. Your admin can activate the domain after reviewing your published link.'):'Your SiteGenie URL goes live as soon as you publish.';
-  $('publish-badge').textContent=site.published?(awaitingAdmin?'Review link ready':'Live'):'Draft';$('publish-badge').classList.toggle('live',site.published&&!awaitingAdmin);
-  $('publish-status').textContent=!site.published?(site.custom_domain?(site.domain_active?'Republishing restores your public SiteGenie URL and approved custom domain.':'Publish a public SiteGenie review link so your admin can check the website before activating the custom domain.'):'Publishing makes your SiteGenie URL public immediately.'):awaitingAdmin?'Your public SiteGenie review link is ready. Your admin can review it, then activate the custom domain.':site.custom_domain?'Your website is live on its custom domain. Publish later updates here without another approval.':'Your website is live on its SiteGenie URL. Publish later updates here.';
+  $('publish-intro').textContent=site.custom_domain?(site.domain_active?'Edit your website or upload a new menu, save the draft, then click Update live website. Changes go live without another admin approval.':site.published?'Your finished website is available on the public PageArc review link. You can make changes and update that link while your admin reviews it.':'Complete your template, add your business details and menu, and check the draft preview. When the website is finished, publish its public PageArc review link for your admin.'):(site.published?'Edit your website or upload a new menu, save the draft, then click Update live website.':'Complete your template, add your business details and menu, and check the draft preview before publishing.');
+  $('publish-next-step').textContent=site.custom_domain?(site.domain_active?'Your custom domain is active. The site shown there is the latest version you published.':site.published?'Next: your admin checks the review link and DNS, then activates HTTPS and your custom domain. That reviewed version becomes live on your domain.':'Next: point your domain to PageArc using the DNS record in step 3. Your admin can activate the domain after reviewing your published link.'):'Your PageArc URL goes live as soon as you publish.';
+  $('publish-status').textContent=!site.published?(site.custom_domain?(site.domain_active?'Republishing restores your public PageArc URL and approved custom domain.':'Publish a public PageArc review link so your admin can check the website before activating the custom domain.'):'Publishing makes your PageArc URL public immediately.'):awaitingAdmin?'Your public PageArc review link is ready. Your admin can review it, then activate the custom domain.':site.custom_domain?'Your website is live on its custom domain. Publish later updates here without another approval.':'Your website is live on its PageArc URL. Publish later updates here.';
   $('publish').textContent=site.published?(awaitingAdmin?'Update review link':'Update live website'):(site.custom_domain?(site.domain_active?'Republish website':'Publish review link'):'Publish website');
   $('unpublish').hidden=!site.published;
   $('live-site-link').hidden=!site.published;
@@ -709,18 +727,16 @@ function updatePublishStatus(){
     const onOwnAddress=Boolean(site.custom_domain&&site.domain_active&&site.published);
     $('live-address-block').hidden=!onOwnAddress;
     $('live-address').value=onOwnAddress?'https://'+site.custom_domain:'';
-    $('preview-link-help').textContent=onOwnAddress?'Shows the version you last published, hosted by SiteGenie. Use it to check your website or as a backup copy. Share your own website address with customers, not this link.':site.custom_domain?'Shows the version you last published, hosted by SiteGenie. Your own address goes live after the steps below are finished.':'Shows the version you last published, hosted by SiteGenie. To put your website on the web, add your own website address below.';
+    $('preview-link-help').textContent=onOwnAddress?'Shows the version you last published, hosted by PageArc. Use it to check your website or as a backup copy. Share your own website address with customers, not this link.':site.custom_domain?'Shows the version you last published, hosted by PageArc. Your own address goes live after the steps below are finished.':'Shows the version you last published, hosted by PageArc. To put your website on the web, add your own website address below.';
   }
-  $('domain-status').textContent=site.custom_domain?(site.published?(site.domain_active?'Custom domain active.':'Custom domain awaiting admin review and activation after DNS setup.'):(site.domain_active?'Custom domain approved. Republish to restore the website.':'Publish a public SiteGenie review link first. Your admin activates the custom domain after review and DNS setup.')):'No custom domain added. Publishing makes the SiteGenie URL public.';
+  $('domain-status').textContent=site.custom_domain?(site.published?(site.domain_active?'Custom domain active.':'Custom domain awaiting admin review and activation after DNS setup.'):(site.domain_active?'Custom domain approved. Republish to restore the website.':'Publish a public PageArc review link first. Your admin activates the custom domain after review and DNS setup.')):'No custom domain added. Publishing makes the PageArc URL public.';
   const ps=typeof window!=='undefined'?window.publishStatus:null;
   if(site.hosting_provider==='cloudflare'){
     const cloudLive=Boolean(site.published&&ps?.state==='live');
-    $('website-summary').textContent=cloudLive?(site.custom_domain&&site.domain_active?'Your website is live on your own address.':'Your website is live on Cloudflare Pages. Your custom domain can be connected next.'):site.published?'Your SiteGenie review link is ready. Cloudflare publishing has not completed.':'Your website is a draft. Publish when your design is ready.';
+    $('website-summary').textContent=cloudLive?(site.custom_domain&&site.domain_active?'Your website is live on your own address.':'Your website is live on Cloudflare Pages. Your custom domain can be connected next.'):site.published?'Your PageArc review link is ready. Cloudflare publishing has not completed.':'Your website is a draft. Publish when your design is ready.';
     $('publish-next-step').textContent=site.custom_domain?(site.domain_active?'Your custom domain is active on Cloudflare Pages.':'Next: ask your admin to connect the domain in Cloudflare Pages, then point its DNS record to the Pages address shown in the instructions.'):cloudLive?'You can use the Cloudflare Pages address to test the website.':'Publish to generate the website and send it to Cloudflare Pages.';
     $('live-site-link').href=site.custom_domain&&site.domain_active?'https://'+site.custom_domain:cloudLive&&ps.hosting_url?ps.hosting_url:'/s/'+encodeURIComponent(site.slug);
     $('live-site-link').textContent=cloudLive?'Open Cloudflare website':'Open review';
-    $('publish-badge').textContent=cloudLive?'Live':site.published?'Review link ready':'Draft';
-    $('publish-badge').classList.toggle('live',cloudLive);
   }
   const busy=Boolean(ps&&['building','uploading'].includes(ps.state));
   $('publish').disabled=busy;
@@ -784,21 +800,19 @@ async function saveChanges(){
 }
 $('save').onclick=saveChanges;
 async function resetDraft(){
-  if(!window.confirm('Reset all template and Website info settings to defaults? This clears saved draft content and unsaved edits. Your live website and booking requests stay unchanged until you publish again.'))return;
+  if(!window.confirm('Start a blank template? Nothing is deleted until you select Save. Select Discard changes to go back to your last saved version.'))return;
   const resetButton=$('reset-draft');
-  resetButton.disabled=true;
-  $('save').disabled=true;
+  resetButton.disabled=true;$('save').disabled=true;
   try{
     await saveChain;
-    const response=await fetch('/api/client/site/reset',{method:'POST'});
-    if(!response.ok){const result=await response.json().catch(()=>({}));throw Error(result.detail||'Could not reset draft.');}
-    allowLeave=true;
-    location.reload();
+    const savedJson=savedDraftJson;
+    await load('/api/client/site/defaults');
+    savedDraftJson=savedJson;
+    showStage('template');
+    message('Blank template ready. Select Save to keep it, or Discard changes to restore your last saved version.');
   }catch(error){
-    resetButton.disabled=false;
-    $('save').disabled=false;
-    message(error.message||'Could not reset draft.',false);
-  }
+    message(error.message||'Could not load blank template.',false);
+  }finally{resetButton.disabled=false;$('save').disabled=false;}
 }
 $('reset-draft').onclick=resetDraft;
 async function discardChanges(){
@@ -833,7 +847,10 @@ async function openPreviewTab(){
     if(!response.ok){const error=await response.json().catch(()=>({}));throw Error(error.detail||'Could not render preview');}
     const html=await response.text();
     tab.document.open();tab.document.write(html);tab.document.close();
-    message('Preview opened in a new tab. It shows your edits so far and does not update after.');
+    const applyLocalPreview=()=>window.builderConcept?.apply({contentDocument:tab.document},'info');
+    if(tab.document.readyState==='loading')tab.addEventListener('load',applyLocalPreview,{once:true});
+    else applyLocalPreview();
+    message('Preview opened in a new tab. It shows your current edits and saved video choices.');
   }catch(error){tab.close();message(error.message||'Could not open preview.',false);}
 }
 $('open-preview-tab').onclick=openPreviewTab;
@@ -844,6 +861,5 @@ new ResizeObserver(updatePreviewScale).observe($('preview-frame-wrap'));
 const previewPanel=document.querySelector('.builder-preview');
 const editorPanel=document.querySelector('.builder-editor');
 new ResizeObserver(()=>editorPanel.style.setProperty('--preview-panel-height',previewPanel.getBoundingClientRect().height+'px')).observe(previewPanel);
-async function loadBookings(){const r=await fetch('/api/client/bookings');if(!r.ok)return;const bookings=await r.json();$('bookings-list').innerHTML=bookings.length?bookings.map(b=>'<div class="panel booking-row"><div><strong>'+escapeHtml(b.name)+'</strong> <span class="pill">'+escapeHtml(b.status)+'</span><p>'+escapeHtml(b.date)+' at '+escapeHtml(b.time)+(industry==='services'?'':' · '+b.guests+' guests')+'</p><small>'+escapeHtml(b.email)+' · '+escapeHtml(b.phone)+'</small>'+(b.note?'<p>'+escapeHtml(b.note)+'</p>':'')+'</div>'+(b.status==='pending'?'<div class="button-row"><button class="secondary booking-action" data-id="'+b.id+'" data-status="confirmed">Confirm</button><button class="secondary booking-action" data-id="'+b.id+'" data-status="declined">Decline</button></div>':'')+'</div>').join(''):'<div class="panel empty-state">No booking requests yet.</div>';document.querySelectorAll('.booking-action').forEach(button=>button.onclick=async()=>{await fetch('/api/client/bookings/'+button.dataset.id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:button.dataset.status})});loadBookings();});}
 $('logout').onclick=async()=>{if(hasUnsavedChanges()&&!window.confirm('You have unsaved changes. Sign out without saving?'))return;const response=await fetch('/api/logout',{method:'POST'});if(response.ok){allowLeave=true;location.href='/login';}else message('Could not sign out. Try again.',false);};
 load();

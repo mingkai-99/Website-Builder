@@ -1,4 +1,4 @@
-"""Render a published SiteGenie site into a self-contained static release."""
+"""Render a published PageArc site into a self-contained static release."""
 
 import re
 import shutil
@@ -7,7 +7,7 @@ from pathlib import Path
 
 PAGE_LINK_RE = re.compile(r'href="\?page=([a-z]+)"')
 STATIC_RE = re.compile(r"/static/([A-Za-z0-9_][A-Za-z0-9_./-]*)")
-UPLOAD_RE = re.compile(r"/uploads/([1-9][0-9]*)/([a-f0-9]{32}\.(?:png|jpg|jpeg|webp))")
+UPLOAD_RE = re.compile(r"/uploads/([1-9][0-9]*)/([a-f0-9]{32}\.(?:png|jpg|jpeg|webp|mp4|webm))")
 REMOTE_IFRAME_RE = re.compile(r'<iframe\b[^>]*\bsrc="https?://[^"]+"[^>]*>\s*</iframe>', re.IGNORECASE)
 REMOTE_IMPORT_RE = re.compile(r"@import\s+url\(['\"]https?://[^)]+\);\s*", re.IGNORECASE)
 

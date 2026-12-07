@@ -38,6 +38,8 @@ SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 DOMAIN_RE = re.compile(r"^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 UPLOAD_URL_RE = re.compile(r"^/uploads/[1-9][0-9]*/[a-f0-9]{32}\.(?:png|jpg|jpeg|webp)$")
+VIDEO_URL_RE = re.compile(r"^/uploads/[1-9][0-9]*/[a-f0-9]{32}\.(?:mp4|webm)$")
+VIDEO_MAX_BYTES = 20_000_000
 PICTURE_TINT_COLOR = "#ffffff"
 SOCIAL_PLATFORMS = (
     ("facebook", "Facebook", "https://facebook.com/yourpage"),
@@ -214,6 +216,32 @@ def validate_careers(site, site_id):
             raise HTTPException(400, "Invalid career poster")
 
 
+def validate_video_content(site, site_id):
+    def valid_video_url(url):
+        return isinstance(url, str) and (not url or (VIDEO_URL_RE.fullmatch(url) and url.startswith(f"/uploads/{site_id}/")))
+
+    if site["hero_media"] not in ("photo", "video") or not valid_video_url(site["hero_video_url"]):
+        raise HTTPException(400, "Invalid main video")
+    if site["about_count"] not in ("one", "multiple"):
+        raise HTTPException(400, "Invalid About sections")
+    about = site["about"]
+    if not isinstance(about, dict) or about.get("media", "photo") not in ("photo", "video") or not valid_video_url(about.get("video_url", "")):
+        raise HTTPException(400, "Invalid About video")
+    sections = site["about_sections"]
+    if not isinstance(sections, list) or len(sections) > 5:
+        raise HTTPException(400, "Invalid About sections")
+    for section in sections:
+        if not isinstance(section, dict) or section.get("layout") not in ("split", "centered") or section.get("media") not in ("photo", "video"):
+            raise HTTPException(400, "Invalid About section")
+        if any(not isinstance(section.get(key), str) or len(section[key]) > 2000 for key in ("title", "description")):
+            raise HTTPException(400, "Invalid About section")
+        image_url, video_url = section.get("image_url", ""), section.get("video_url", "")
+        if not isinstance(image_url, str) or (image_url and (not UPLOAD_URL_RE.fullmatch(image_url) or not image_url.startswith(f"/uploads/{site_id}/"))):
+            raise HTTPException(400, "Invalid About photo")
+        if not valid_video_url(video_url):
+            raise HTTPException(400, "Invalid About video")
+
+
 class LoginIn(BaseModel):
     email: str
     password: str
@@ -349,7 +377,7 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
             con.execute("INSERT INTO users(email,password_hash,role,site_id) VALUES(?,?,'client',?)",
                         ("client@gmail.com", hash_password("Test@1234"), site_id))
 
-    app = FastAPI(title="SiteGenie")
+    app = FastAPI(title="PageArc")
     app.state.hosting = provider_from_env()
     app.state.external_hosting = external_providers_from_env()
 
@@ -438,7 +466,15 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
                 **pack["defaults"], **stored, "menu_flip_effect": "page", "category_view": "tabs"})
         return apply_completion_flags(payload, stored, row)
 
+    def uses_video(content):
+        about = content.get("about") if isinstance(content.get("about"), dict) else {}
+        sections = content.get("about_sections") if isinstance(content.get("about_sections"), list) else []
+        return bool(content.get("hero_media") == "video" or content.get("hero_video_url") or about.get("media") == "video" or about.get("video_url")
+                    or any(isinstance(item, dict) and (item.get("media") == "video" or item.get("video_url")) for item in sections))
+
     def validate_plan_content(row, content):
+        if row["plan"] == "basic" and uses_video(content):
+            raise HTTPException(403, "Video requires Premium")
         if row["plan"] == "basic" and (content["theme"] == "custom" or content["promotion_enabled"]
                 or content["promotions"] or (isinstance(content["promotion"], dict) and content["promotion"].get("title")) or content["booking_enabled"] or content["booking_notice_days"]
                 or content["booking_whatsapp"] or content["career_enabled"] or content["careers"] or content["career_poster_url"]
@@ -706,6 +742,18 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
             con.execute("UPDATE sites SET content=? WHERE id=?", (json.dumps(pack["defaults"]), user["site_id"]))
         return site_payload(get_site(user["site_id"]))
 
+    @app.get("/api/client/site/defaults")
+    def site_defaults(request: Request):
+        """Blank template for the builder. Saves nothing."""
+        user = require(request, "client")
+        row = get_site(user["site_id"])
+        pack = get_template_pack(row["template"]) or get_template_pack(DEFAULT_TEMPLATE_KEY)
+        stored = json.loads(row["content"])
+        payload = site_payload({**dict(row), "content": json.dumps(pack["defaults"]), "published_content": None})
+        for flag in ("template_complete", "info_saved"):
+            payload[flag] = bool(stored.get(flag, payload.get(flag)))
+        return payload
+
     @app.put("/api/client/site")
     async def save_site(request: Request):
         user = require(request, "client")
@@ -819,6 +867,7 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
             raise HTTPException(400, "Invalid about section")
         if about["image_url"] and not about["image_url"].startswith("/uploads/"):
             raise HTTPException(400, "Invalid image URL")
+        validate_video_content(content, user["site_id"])
         validate_careers(content, user["site_id"])
         for key, required in (("locations", ("name", "address", "hours")), ("menu", ("name", "description", "price", "category"))):
             if not isinstance(content[key], list) or len(content[key]) > 200:
@@ -1035,6 +1084,23 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
         (folder / name).write_bytes(data)
         return {"url": f"/uploads/{user['site_id']}/{name}"}
 
+    @app.post("/api/client/video")
+    async def upload_video(request: Request, file: UploadFile = File(...)):
+        user = require(request, "client")
+        if get_site(user["site_id"])["plan"] == "basic":
+            raise HTTPException(403, "Video requires Premium")
+        data = await file.read(VIDEO_MAX_BYTES + 1)
+        suffix = Path(file.filename or "").suffix.lower()
+        valid_mp4 = suffix == ".mp4" and len(data) >= 12 and data[4:8] == b"ftyp"
+        valid_webm = suffix == ".webm" and data.startswith(b"\x1a\x45\xdf\xa3")
+        if len(data) > VIDEO_MAX_BYTES or not (valid_mp4 or valid_webm):
+            raise HTTPException(400, "Upload an MP4 or WebM video under 20 MB")
+        folder = upload_dir / str(user["site_id"])
+        folder.mkdir(exist_ok=True)
+        name = f"{uuid.uuid4().hex}{suffix}"
+        (folder / name).write_bytes(data)
+        return {"url": f"/uploads/{user['site_id']}/{name}"}
+
     @app.post("/api/client/menu-pdf")
     async def upload_menu_pdf(request: Request, file: UploadFile = File(...)):
         user = require(request, "client")
@@ -1063,15 +1129,15 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
 
     @app.get("/uploads/{site_id}/{filename}")
     def image(site_id: int, filename: str, request: Request):
-        if not re.fullmatch(r"[a-f0-9]{32}\.(?:png|jpg|jpeg|webp)", filename):
-            raise HTTPException(404, "Image not found")
+        if not re.fullmatch(r"[a-f0-9]{32}\.(?:png|jpg|jpeg|webp|mp4|webm)", filename):
+            raise HTTPException(404, "Upload not found")
         row = get_site(site_id)
         user = current_user(request)
         if not row or (not row["published"] and (not user or user["site_id"] != site_id)):
-            raise HTTPException(404, "Image not found")
+            raise HTTPException(404, "Upload not found")
         path = upload_dir / str(site_id) / filename
         if not path.is_file():
-            raise HTTPException(404, "Image not found")
+            raise HTTPException(404, "Upload not found")
         return FileResponse(path)
 
     @app.get("/api/client/bookings")
@@ -1297,6 +1363,7 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
             raise HTTPException(400, "Appointments require listed services")
         validate_promotions(site, user["site_id"])
         validate_careers(site, user["site_id"])
+        validate_video_content(site, user["site_id"])
         if site["career_style"] not in ("cards", "list", "poster") or not isinstance(site["career_poster_url"], str) or (site["career_poster_url"] and (not UPLOAD_URL_RE.fullmatch(site["career_poster_url"]) or not site["career_poster_url"].startswith(f"/uploads/{user['site_id']}/"))):
             raise HTTPException(400, "Invalid preview career poster")
         if not isinstance(site["contact_email"], str) or (site["contact_email"] and (len(site["contact_email"]) > 254 or not re.fullmatch(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}", site["contact_email"]))):
@@ -1341,12 +1408,12 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
             site["template_building"] = True
             site.update({
                 "name": "Example Business" if row["template"] != "fnb" else "Example Restaurant", "business_name": "", "description": "",
-                "phone": "", "contact_email": "", "logo_url": "", "hero_url": "",
-                "about": {"title": "", "description": "", "image_url": ""},
+                "phone": "", "contact_email": "", "logo_url": "", "hero_url": "", "hero_media": "photo", "hero_video_url": "",
+                "about": {"title": "", "description": "", "image_url": "", "media": "photo", "video_url": ""}, "about_count": "one", "about_sections": [],
                 "promotions": [], "menu": [], "menu_pages": [], "locations": [], "careers": [],
                 "career_poster_url": "", "social_links": {}, "booking_notice_days": 0,
             })
-            site["preview_kind"] = "Template example"
+            site["preview_kind"] = "Preview template"
         else:
             site["name"] = site.get("business_name") or row["name"]
             site["preview_kind"] = "Website preview"

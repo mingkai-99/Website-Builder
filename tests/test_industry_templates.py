@@ -73,6 +73,8 @@ def test_service_appointment_request_uses_selected_service(client):
     assert client.put("/api/client/site", json={"menu": [service], "booking_enabled": True}).status_code == 200
     builder = client.get("/builder").text
     assert "Services layout" in builder
+    assert 'data-stage="bookings"' not in builder
+    assert 'id="panel-bookings"' not in builder
     assert "Duration" in builder
     assert 'name="menu-source" value="upload"' not in builder
     preview = client.post("/api/client/preview", json={}).text

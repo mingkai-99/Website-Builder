@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 620" role="img" aria-labelledby="title desc">
+  <title id="title">Website builder name and icon concepts</title>
+  <desc id="desc">Three logo concepts: PageArc, FolioLane, and SiteGenie, each with a distinct symbol rather than a letter.</desc>
+  <rect width="1200" height="620" fill="#f8f4ee"/>
+  <text x="60" y="72" font-family="Arial,sans-serif" font-size="31" font-weight="700" fill="#28231e">Name + icon directions</text>
+  <text x="60" y="103" font-family="Arial,sans-serif" font-size="16" fill="#766b60">Symbols designed to work on a website header, app icon, and browser tab.</text>
+
+  <g transform="translate(48 145)">
+    <rect width="348" height="400" rx="24" fill="#fff" stroke="#e2d9cf"/>
+    <rect x="25" y="25" width="298" height="222" rx="18" fill="#f1e1d5"/>
+    <g transform="translate(132 81)">
+      <rect x="0" y="0" width="84" height="84" rx="18" fill="#995539"/>
+      <path d="M20 56V30c0-6 4-10 10-10h25" fill="none" stroke="#fffaf4" stroke-width="7" stroke-linecap="round"/>
+      <path d="M30 62h28c4 0 7-3 7-7V35" fill="none" stroke="#fffaf4" stroke-width="7" stroke-linecap="round"/>
+      <path d="M46 38l20-20m-10 0h10v10" fill="none" stroke="#f8cf8e" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <text x="25" y="292" font-family="Arial,sans-serif" font-size="35" font-weight="700" fill="#28231e">PageArc</text>
+    <text x="25" y="324" font-family="Arial,sans-serif" font-size="15" fill="#766b60">A page opening outward</text>
+    <text x="25" y="355" font-family="Arial,sans-serif" font-size="14" fill="#995539">Build → publish</text>
+  </g>
+
+  <g transform="translate(426 145)">
+    <rect width="348" height="400" rx="24" fill="#fff" stroke="#e2d9cf"/>
+    <rect x="25" y="25" width="298" height="222" rx="18" fill="#dce9e5"/>
+    <g transform="translate(132 81)">
+      <rect width="84" height="84" rx="18" fill="#286b62"/>
+      <rect x="20" y="28" width="34" height="38" rx="5" fill="none" stroke="#f4faf7" stroke-width="5"/>
+      <path d="M33 21h26c4 0 7 3 7 7v33" fill="none" stroke="#f4faf7" stroke-width="5" stroke-linecap="round"/>
+      <path d="M29 47h14m-14 10h14" stroke="#f4faf7" stroke-width="4" stroke-linecap="round"/>
+      <circle cx="64" cy="63" r="6" fill="#f5cc8b"/>
+    </g>
+    <text x="25" y="292" font-family="Arial,sans-serif" font-size="35" font-weight="700" fill="#28231e">FolioLane</text>
+    <text x="25" y="324" font-family="Arial,sans-serif" font-size="15" fill="#766b60">Pages arranged along a path</text>
+    <text x="25" y="355" font-family="Arial,sans-serif" font-size="14" fill="#286b62">Guided, calm, professional</text>
+  </g>
+
+  <g transform="translate(804 145)">
+    <rect width="348" height="400" rx="24" fill="#fff" stroke="#e2d9cf"/>
+    <rect x="25" y="25" width="298" height="222" rx="18" fill="#e6e4ef"/>
+    <g transform="translate(132 81)">
+      <rect width="84" height="84" rx="18" fill="#4e4b75"/>
+      <rect x="17" y="24" width="50" height="43" rx="6" fill="none" stroke="#fff" stroke-width="5"/>
+      <path d="M17 36h50" stroke="#fff" stroke-width="5"/>
+      <path d="M52 13l2.5 7.5L62 23l-7.5 2.5L52 33l-2.5-7.5L42 23l7.5-2.5z" fill="#f4cf86"/>
+    </g>
+    <text x="25" y="292" font-family="Arial,sans-serif" font-size="35" font-weight="700" fill="#28231e">SiteGenie</text>
+    <text x="25" y="324" font-family="Arial,sans-serif" font-size="15" fill="#766b60">A website with a creative spark</text>
+    <text x="25" y="355" font-family="Arial,sans-serif" font-size="14" fill="#4e4b75">Keep the name, change the icon</text>
+  </g>
+</svg>

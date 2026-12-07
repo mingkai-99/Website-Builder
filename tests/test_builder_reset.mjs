@@ -9,44 +9,42 @@ const end = source.indexOf('\n$(\'reset-draft\').onclick=resetDraft;', start);
 assert.ok(start >= 0 && end > start, 'resetDraft handler exists');
 const resetSource = source.slice(start, end);
 
-function resetHarness(confirmed, response = { ok: true }) {
-  let requests = 0;
-  let reloads = 0;
+function resetHarness(confirmed, loadError) {
+  const calls = [];
   let lastMessage = '';
+  let stages = 0;
   const buttons = { 'reset-draft': { disabled: false }, save: { disabled: false } };
   const context = vm.createContext({
     $: id => buttons[id],
     saveChain: Promise.resolve(),
+    savedDraftJson: 'SAVED',
     window: { confirm: () => confirmed },
-    fetch: async (url, options) => { requests++; assert.equal(url, '/api/client/site/reset'); assert.equal(options.method, 'POST'); return response; },
-    location: { reload: () => reloads++ },
+    load: async url => { calls.push(url); context.savedDraftJson = 'DEFAULTS'; if (loadError) throw Error(loadError); },
+    showStage: () => { stages++; },
     message: text => { lastMessage = text; },
-    allowLeave: false,
   });
   vm.runInContext(resetSource, context);
-  return { context, requests: () => requests, reloads: () => reloads, lastMessage: () => lastMessage, buttons };
+  return { context, calls, lastMessage: () => lastMessage, buttons, stages: () => stages };
 }
 
-test('reset confirmation can be cancelled without changing the draft', async () => {
+test('cancelled reset changes nothing', async () => {
   const harness = resetHarness(false);
   await harness.context.resetDraft();
-  assert.equal(harness.requests(), 0);
-  assert.equal(harness.reloads(), 0);
+  assert.deepEqual(harness.calls, []);
 });
 
-test('confirmed reset reloads the builder after the server succeeds', async () => {
+test('confirmed reset loads blank defaults but keeps saved snapshot so Discard still works', async () => {
   const harness = resetHarness(true);
   await harness.context.resetDraft();
-  assert.equal(harness.requests(), 1);
-  assert.equal(harness.reloads(), 1);
-  assert.equal(harness.context.allowLeave, true);
+  assert.deepEqual(harness.calls, ['/api/client/site/defaults']);
+  assert.equal(harness.context.savedDraftJson, 'SAVED');
+  assert.equal(harness.stages(), 1);
+  assert.equal(harness.buttons['reset-draft'].disabled, false);
 });
 
-test('failed reset keeps the editor open', async () => {
-  const harness = resetHarness(true, { ok: false, json: async () => ({ detail: 'Reset failed' }) });
+test('failed reset reports error and re-enables buttons', async () => {
+  const harness = resetHarness(true, 'boom');
   await harness.context.resetDraft();
-  assert.equal(harness.reloads(), 0);
-  assert.equal(harness.context.allowLeave, false);
-  assert.equal(harness.lastMessage(), 'Reset failed');
-  assert.equal(harness.buttons['reset-draft'].disabled, false);
+  assert.equal(harness.lastMessage(), 'boom');
+  assert.equal(harness.buttons.save.disabled, false);
 });

@@ -22,8 +22,6 @@ test('website info always shows the live preview beside the editor', () => {
   assert.deepEqual(presentation('info'), { visible: true, mode: 'info', docked: true });
 });
 
-test('status and booking screens do not keep a preview beside their forms', () => {
-  for (const stage of ['publish', 'bookings']) {
-    assert.equal(presentation(stage, true).visible, false);
-  }
+test('status screen does not keep a preview beside its form', () => {
+  assert.equal(presentation('publish').visible, false);
 });

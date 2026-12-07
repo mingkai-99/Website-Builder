@@ -11,6 +11,12 @@ function updateStaticPromotions(today){
   if(empty)empty.hidden=visible>0;
 }
 if(window.IS_STATIC_EXPORT)updateStaticPromotions();
+const heroVideo=document.querySelector('#home .concept-hero-video');
+if(heroVideo){
+  const fit=()=>{if(heroVideo.videoWidth&&heroVideo.videoHeight)heroVideo.parentElement.style.aspectRatio=heroVideo.videoWidth+' / '+heroVideo.videoHeight;};
+  heroVideo.addEventListener('loadedmetadata',fit);
+  fit();
+}
 const menu=document.getElementById('public-menu');
 const locationMap=document.querySelector('.location-map-panel iframe');
 const directions=document.querySelector('.location-directions');
@@ -161,25 +167,10 @@ if(form){
       const url='https://wa.me/'+window.BOOKING_WHATSAPP+'?text='+encodeURIComponent(text);
       message.textContent='WhatsApp opened. Tap Send to submit your request. The business will confirm with you.';
       message.className='success';
-      const api=(window.SITE_API_BASE||'').replace(/\/$/,'');
-      if(api&&!window.IS_STATIC_EXPORT)fetch(api+'/api/public/'+encodeURIComponent(window.SITE_SLUG)+'/booking-attempts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),keepalive:true}).catch(()=>{});
       window.location.href=url;
       return;
     }
-    if(window.IS_STATIC_EXPORT){
-      message.textContent='This request cannot be sent here. Please contact the business directly.';
-      message.className='error';
-      return;
-    }
-    try{
-      const response=await fetch('/api/public/'+encodeURIComponent(window.SITE_SLUG)+'/bookings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
-      const result=await response.json();
-      message.textContent=response.ok?'Request sent. The business will contact you to confirm.':result.detail||'Could not send request';
-      message.className=response.ok?'success':'error';
-      if(response.ok){form.reset();updateBookingNotice();}
-    }catch{
-      message.textContent='Requests are temporarily unavailable. Please call us.';
-      message.className='error';
-    }
+    message.textContent='The WhatsApp number is not configured. Please contact the business directly.';
+    message.className='error';
   };
 }

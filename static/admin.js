@@ -29,7 +29,7 @@ function populateEditForm(){
   $('edit-client-plan').textContent=client.plan==='basic'?'Basic':'Premium';
   $('edit-client-hosting').textContent=hostLabel(client.hosting_provider);
 }
-function hostLabel(value){return {cloudflare:'Cloudflare',hostinger:'Hostinger',sitegenie:'SiteGenie'}[value]||value||'-';}
+function hostLabel(value){return {cloudflare:'Cloudflare',hostinger:'Hostinger',sitegenie:'PageArc'}[value]||value||'-';}
 function openEditClient(id){
   editingClientId=String(id);
   populateEditForm();
@@ -66,7 +66,7 @@ function renderClients(){
       if(client){client.domain_setup_state=response.ok?result.state:'failed';client.domain_setup_message=response.ok?'':result.detail||'Domain setup could not start';}
     }catch{
       const client=allClients.find(c=>String(c.id)===button.dataset.id);
-      if(client){client.domain_setup_state='failed';client.domain_setup_message='Could not reach SiteGenie. Try again.';}
+      if(client){client.domain_setup_state='failed';client.domain_setup_message='Could not reach PageArc. Try again.';}
     }
     renderClients();
     loadClients();
@@ -106,7 +106,7 @@ $('edit-client-form').onsubmit=async event=>{
     $('edit-client-message').className=response.ok?'success':'error';
     if(response.ok){await loadClients();populateEditForm();}
   }catch{
-    $('edit-client-message').textContent='Could not reach SiteGenie. Try again.';
+    $('edit-client-message').textContent='Could not reach PageArc. Try again.';
     $('edit-client-message').className='error';
   }finally{button.disabled=false;}
 };

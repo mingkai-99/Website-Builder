@@ -9,7 +9,7 @@ const end = source.indexOf('\nfunction updatePublishReview(){', start);
 assert.ok(start >= 0 && end > start);
 
 function publishState(site, publishStatus = null) {
-  const fields = Object.fromEntries(['publish-badge', 'publish-status', 'publish', 'unpublish', 'live-site-link', 'domain-status', 'publish-heading', 'publish-intro', 'publish-next-step', 'website-summary'].map(id => [id, {
+  const fields = Object.fromEntries(['publish-status', 'publish', 'unpublish', 'live-site-link', 'domain-status', 'publish-heading', 'publish-intro', 'publish-next-step', 'website-summary'].map(id => [id, {
     textContent: '', hidden: false, href: '', classList: { toggle() {} },
   }]));
   const context = vm.createContext({ $: id => fields[id], site, currentPanel: 'info', encodeURIComponent,
@@ -19,14 +19,13 @@ function publishState(site, publishStatus = null) {
   return fields;
 }
 
-test('first publish creates a public SiteGenie review link awaiting admin approval', () => {
+test('first publish creates a public PageArc review link awaiting admin approval', () => {
   const draft = publishState({ published: false, custom_domain: 'kopi.example.com', domain_active: false, slug: 'kopi' });
   assert.equal(draft.publish.textContent, 'Publish review link');
   assert.equal(draft['publish-heading'].textContent, 'Finish your website');
   assert.match(draft['publish-intro'].textContent, /template.*menu.*preview/i);
   assert.match(draft['publish-next-step'].textContent, /admin.*activate/i);
   const review = publishState({ published: true, custom_domain: 'kopi.example.com', domain_active: false, slug: 'kopi' });
-  assert.equal(review['publish-badge'].textContent, 'Review link ready');
   assert.equal(review.publish.textContent, 'Update review link');
   assert.match(review['publish-status'].textContent, /public/);
   assert.match(review['domain-status'].textContent, /admin review/);
@@ -38,19 +37,17 @@ test('first publish creates a public SiteGenie review link awaiting admin approv
 test('after admin approval client can update live site without another review', () => {
   const approved = publishState({ published: true, custom_domain: 'kopi.example.com', domain_active: true, slug: 'kopi' });
   assert.equal(approved.publish.textContent, 'Update live website');
-  assert.equal(approved['publish-badge'].textContent, 'Live');
   assert.equal(approved['live-site-link'].textContent, 'Open live website');
   assert.equal(approved['live-site-link'].href, 'https://kopi.example.com');
   assert.equal(approved['publish-heading'].textContent, 'Update your live website');
   assert.match(approved['publish-intro'].textContent, /upload.*menu.*update live website/i);
 });
 
-test('site without a custom domain publishes directly to its public SiteGenie URL', () => {
+test('site without a custom domain publishes directly to its public PageArc URL', () => {
   const draft = publishState({ published: false, custom_domain: '', domain_active: false, slug: 'kopi' });
   assert.equal(draft.publish.textContent, 'Publish website');
   assert.match(draft['publish-status'].textContent, /public immediately/);
   const live = publishState({ published: true, custom_domain: '', domain_active: false, slug: 'kopi' });
-  assert.equal(live['publish-badge'].textContent, 'Live');
   assert.equal(live.publish.textContent, 'Update live website');
 });
 
@@ -72,7 +69,7 @@ test('review link summary points to the domain record step', () => {
 
 test('while publishing the button is locked and the status explains the wait', () => {
   const site = { published: true, custom_domain: '', domain_active: false, slug: 'kopi' };
-  const preparing = publishState(site, { state: 'building', host: 'SiteGenie', uploads: false });
+  const preparing = publishState(site, { state: 'building', host: 'PageArc', uploads: false });
   assert.equal(preparing.publish.disabled, true);
   assert.equal(preparing.publish.textContent, 'Publishing…');
   assert.match(preparing['publish-status'].textContent, /current version stays online/i);
@@ -90,7 +87,7 @@ test('a failed update says the previous version is still showing and offers a re
 
 test('live status shows when the live version was last updated', () => {
   const live = publishState({ published: true, custom_domain: '', domain_active: false, slug: 'kopi' },
-    { state: 'live', live_at: '2026-12-03T03:40:00Z', host: 'SiteGenie', uploads: false });
+    { state: 'live', live_at: '2026-12-03T03:40:00Z', host: 'PageArc', uploads: false });
   assert.equal(live.publish.disabled, false);
   assert.match(live['publish-status'].textContent, /Last updated/);
 });
@@ -99,8 +96,6 @@ test('Cloudflare client opens its Pages site only after upload succeeds', () => 
   const site = { published: true, custom_domain: '', domain_active: false, slug: 'cloud', hosting_provider: 'cloudflare' };
   const failed = publishState(site, { state: 'failed', host: 'Cloudflare', error: 'not configured' });
   assert.equal(failed['live-site-link'].href, '/s/cloud');
-  assert.equal(failed['publish-badge'].textContent, 'Review link ready');
   const live = publishState(site, { state: 'live', host: 'Cloudflare', hosting_url: 'https://cloud-test.pages.dev' });
   assert.equal(live['live-site-link'].href, 'https://cloud-test.pages.dev');
-  assert.equal(live['publish-badge'].textContent, 'Live');
 });

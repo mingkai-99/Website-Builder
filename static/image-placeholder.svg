@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 360" role="img" aria-labelledby="title">
+  <title id="title">Image placeholder</title>
+  <rect width="600" height="360" rx="18" fill="#eee7dc"/>
+  <rect x="184" y="92" width="232" height="176" rx="18" fill="#f9f6f0" stroke="#cbbdad" stroke-width="8"/>
+  <circle cx="360" cy="139" r="20" fill="#c99a70"/>
+  <path d="m207 239 60-72 50 55 31-35 45 52" fill="none" stroke="#8caa98" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

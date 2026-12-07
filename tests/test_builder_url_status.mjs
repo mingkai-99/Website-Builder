@@ -22,7 +22,7 @@ function showStatus(plan) {
     },
   };
   const context = vm.createContext({ document, currentStage: 'publish',
-    $: () => null, updatePublishStatus() {}, updatePreviewScale() {}, focusPreview() {}, loadBookings() {} });
+    $: () => null, updatePublishStatus() {}, updatePreviewScale() {}, focusPreview() {} });
   vm.runInContext(source.slice(start, end), context);
   context.showPanel('publish');
   return panels;

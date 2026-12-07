@@ -6,7 +6,7 @@ import vm from 'node:vm';
 const source = readFileSync(new URL('../static/site.js', import.meta.url), 'utf8');
 const bookingSource = source.slice(source.indexOf("const form=document.getElementById('booking-form');"));
 
-test('WhatsApp booking opens a prefilled message even when SiteGenie recording fails', async () => {
+test('WhatsApp booking opens a prefilled message without recording a request', async () => {
   const message = { textContent: '', className: '' };
   const notice = { hidden: true, textContent: '' };
   const form = {
@@ -32,7 +32,7 @@ test('WhatsApp booking opens a prefilled message even when SiteGenie recording f
   assert.match(text, /Amira/);
   assert.match(text, /2026-12-20/);
   assert.match(message.textContent, /Tap Send/);
-  assert.match(calls[0][0], /^https:\/\/api\.sitegenie\.example\/api\/public\/kopi\/booking-attempts$/);
+  assert.equal(calls.length, 0);
 });
 
 test('static exported enquiry opens WhatsApp without contacting SiteGenie', async () => {
@@ -66,7 +66,7 @@ test('past reservation date never opens WhatsApp or records an inquiry', async (
   assert.match(message.textContent, /date/i);
 });
 
-test('service appointment request sends the selected service without guest count', async () => {
+test('service appointment without WhatsApp number does not send a hidden request', async () => {
   const message = { textContent: '', className: '' };
   const form = {
     dataset: { noticeDays: '0' },
@@ -85,7 +85,6 @@ test('service appointment request sends the selected service without guest count
   };
   vm.runInNewContext(bookingSource, context);
   await form.onsubmit({ preventDefault() {} });
-  assert.equal(sent.service, 'Haircut');
-  assert.equal(sent.guests, 1);
-  assert.match(message.textContent, /business will contact you/);
+  assert.equal(sent, undefined);
+  assert.match(message.textContent, /WhatsApp number/i);
 });

@@ -40,6 +40,17 @@ def make_client(client, name="Kopi & Co", slug="kopi", email="owner@kopi.test", 
     return response.json()
 
 
+def test_portal_uses_pagearc_icon_and_name(client):
+    login_page = client.get("/login").text
+    assert "Sign in · PageArc" in login_page
+    assert 'src="/static/pagearc-mark.svg" alt="PageArc logo"' in login_page
+    assert client.get("/static/pagearc-mark.svg").status_code == 200
+    login(client, "admin@example.com", "AdminPass123!")
+    admin_page = client.get("/admin").text
+    assert "Admin · PageArc" in admin_page
+    assert 'src="/static/pagearc-mark.svg"' in admin_page
+
+
 def test_admin_assigns_one_external_host_per_client(client):
     login(client, "admin@example.com", "AdminPass123!")
     payload = {"name": "Cloud Trial", "slug": "cloud-trial", "email": "cloud@test.com", "password": "OwnerPass123!", "plan": "premium"}
@@ -129,6 +140,8 @@ def test_builder_guides_menu_and_publishing(client):
     builder = client.get("/builder")
     assert builder.status_code == 200
     page = builder.text
+    assert '<title>Site builder · PageArc</title>' in page
+    assert '<img class="brand-mark small" src="/static/pagearc-mark.svg" alt="">PageArc' in page
     assert 'id="menu-layout-settings" class="panel subpanel inline-option-settings" hidden' in page
     assert 'id="publish-review"' in page
     assert 'id="live-site-link"' in page
@@ -162,7 +175,7 @@ def test_builder_with_no_dns_destination_does_not_guess(client, monkeypatch):
     page = client.get("/builder").text
     assert 'data-dns-ipv4=""' in page
     assert 'id="dns-unavailable"' in page
-    assert 'Ask your SiteGenie admin for the address your domain provider should use.' in page
+    assert 'Ask your PageArc admin for the address your domain provider should use.' in page
 
 
 def test_builder_rejects_invalid_dns_destination(client, monkeypatch):
@@ -385,6 +398,23 @@ def test_reset_site_restores_all_draft_defaults_without_changing_live_site(clien
     assert after == before
 
 
+def test_site_defaults_returns_blank_template_without_saving(client):
+    make_client(client)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    assert client.put("/api/client/site", json={"business_name": "Changed Cafe"}).status_code == 200
+
+    blank = client.get("/api/client/site/defaults")
+
+    assert blank.status_code == 200
+    assert blank.json()["business_name"] == ""
+    assert client.get("/api/client/site").json()["business_name"] == "Changed Cafe"
+
+
+def test_site_defaults_requires_client_login(client):
+    make_client(client)
+    assert client.get("/api/client/site/defaults").status_code == 403
+
+
 def test_reset_site_requires_client_login(client):
     make_client(client)
     assert client.post("/api/client/site/reset").status_code == 403
@@ -446,7 +476,7 @@ def test_uploaded_menu_single_page_viewer_preview_and_publish(client):
     assert 'class="uploaded-menu-single"' in client.get("/s/kopi").text
     builder = client.get("/builder").text
     assert 'data-style="single"' in builder
-    assert '/static/menu-upload-single.svg' in builder
+    assert '/static/template-icons/single.svg' in builder
     assert client.put("/api/client/site", json={"menu_source": "items", "menu_style": "single"}).status_code == 400
     assert client.post("/api/client/preview", json={"menu_source": "items", "menu_style": "single"}).status_code == 400
 
@@ -1291,7 +1321,7 @@ def test_promotion_template_previews_and_publishes_each_layout(client, style):
     assert f'promotion-{style}' in preview.text
     assert "Lunch Special" in preview.text and "Weekend Treat" in preview.text
     if style != "announcement":
-        assert '/static/food-placeholder.svg' in preview.text
+        assert '/static/image-placeholder.svg' in preview.text
     assert client.put("/api/client/site", json=draft).status_code == 200
     assert client.post("/api/client/publish").status_code == 200
     live = client.get("/s/kopi").text
@@ -1400,7 +1430,7 @@ def test_optional_about_section_previews_and_publishes_between_hero_and_menu(cli
     })
     assert preview.status_code == 200
     assert 'about-centered' in preview.text
-    assert 'class="about-image" src="/static/storefront-placeholder.svg"' in preview.text
+    assert 'class="about-image" src="/static/image-placeholder.svg"' in preview.text
     assert preview.text.index('id="home"') < preview.text.index('id="about"') < preview.text.index('id="menu"')
     assert 'Family recipes since 1998' in preview.text
     assert 'href="#about"' in preview.text
@@ -1434,8 +1464,10 @@ def test_builder_has_sidebar_stages_and_info_sections(client):
     login(client, "owner@kopi.test", "OwnerPass123!")
     page = client.get("/builder")
     assert page.status_code == 200
-    for stage in ('template', 'info', 'publish', 'bookings'):
+    for stage in ('template', 'info', 'publish'):
         assert f'data-stage="{stage}"' in page.text
+    assert 'data-stage="bookings"' not in page.text
+    assert 'id="panel-bookings"' not in page.text
     assert 'data-stage="domain"' not in page.text
     assert 'id="panel-locations"' in page.text
     assert 'data-panel="about-style"' in page.text
@@ -1448,7 +1480,7 @@ def test_menu_template_examples_stay_out_of_saved_and_published_site(client):
     preview = client.get("/preview")
     assert preview.status_code == 200
     assert "Menu item 1" in preview.text
-    assert '/static/food-placeholder.svg' in preview.text
+    assert '/static/image-placeholder.svg' in preview.text
     assert client.get("/api/client/site").json()["menu"] == []
     assert client.post("/api/client/publish").status_code == 200
     published = client.get("/s/kopi")
@@ -1660,7 +1692,7 @@ def test_template_preview_keeps_design_but_uses_example_content(client):
     assert example.status_code == 200, example.text
     assert "theme-bold" in example.text
     assert "Example Restaurant" in example.text
-    assert "Template example - This is not the published website." in example.text
+    assert "Preview template - This is not the published website." in example.text
     for private_text in ("Kopi House", "Our secret family recipe", "Nasi Lemak Special", "Bukit Bintang"):
         assert private_text not in example.text
 
@@ -1738,7 +1770,7 @@ def test_full_photo_template_preview_uses_matching_simple_illustration(client):
     preview = client.post("/api/client/preview?mode=template", json={"template_progress": progress, "hero_layout": "full"})
     assert preview.status_code == 200
     assert 'class="restaurant-hero hero-full hero-size-wide"' in preview.text
-    assert "--hero-photo:url('/static/food-placeholder.svg')" in preview.text
+    assert "--hero-photo:url('/static/image-placeholder.svg')" in preview.text
     assert ".restaurant-hero.hero-type{background:#f1f1ef!important" in preview.text
 
 
@@ -1772,7 +1804,7 @@ def test_location_layouts_preview_save_and_publish(client):
         assert f'location-layout-{style}' in preview.text
         assert "Sample branch" in preview.text
         if style == "cards":
-            assert '/static/storefront-placeholder.svg' in preview.text
+            assert '/static/image-placeholder.svg' in preview.text
     assert client.get("/api/client/site").json()["location_style"] == "map"
     assert client.put("/api/client/site", json={"location_style": "map", "locations": [
         {"name": "Main Branch", "address": "12 Jalan Example, Kuala Lumpur", "hours": "Daily 9-9"},
@@ -1897,14 +1929,14 @@ def test_theme_and_hero_layouts_preview_save_and_publish(client):
             assert preview.status_code == 200
             assert f'theme-{theme}' in preview.text
             assert f'hero-{hero}' in preview.text
-            assert "/static/food-placeholder.svg" in preview.text
+            assert "/static/image-placeholder.svg" in preview.text
     assert client.put("/api/client/site", json={"theme": "modern", "hero_layout": "split"}).status_code == 200
     assert client.get("/api/client/site").json()["theme"] == "modern"
     client.post("/api/client/publish")
     published = client.get("/s/kopi")
     assert 'theme-modern' in published.text
     assert 'hero-split' in published.text
-    assert "/static/food-placeholder.svg" not in published.text
+    assert "/static/image-placeholder.svg" not in published.text
     assert client.put("/api/client/site", json={"theme": "unknown"}).status_code == 400
     assert client.put("/api/client/site", json={"hero_layout": "unknown"}).status_code == 400
 
@@ -1918,7 +1950,8 @@ def test_new_customer_preview_uses_simple_graphics_and_one_illustrated_location(
     )
     preview = client.get("/preview")
     assert preview.status_code == 200
-    assert '/static/food-placeholder.svg' in preview.text
+    assert '<link rel="icon" href="/static/site-icon.svg">' in preview.text
+    assert '/static/image-placeholder.svg' in preview.text
     assert '/static/map-placeholder.svg' in preview.text
     assert 'Sample branch · Central' in preview.text
     assert 'Sample branch · North' not in preview.text
@@ -2008,6 +2041,41 @@ def test_hero_size_defaults_by_layout_and_is_a_saved_choice(client):
     assert client.post("/api/client/preview", json={"hero_size": "huge"}).status_code == 400
 
 
+def test_hero_and_about_videos_survive_save_and_publish(client, tmp_path):
+    created = make_client(client)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    movie = b"\x00\x00\x00\x18ftypisom" + b"\x00" * 64
+    uploaded = client.post("/api/client/video", files={"file": ("story.mp4", movie, "video/mp4")})
+    assert uploaded.status_code == 200, uploaded.text
+    video_url = uploaded.json()["url"]
+    about = {"title": "Our story", "description": "First chapter", "image_url": "", "media": "video", "video_url": video_url}
+    extra = {"title": "Our team", "description": "Second chapter", "layout": "split", "media": "video", "image_url": "", "video_url": video_url}
+    draft = {"hero_layout": "full", "hero_media": "video", "hero_video_url": video_url,
+             "about_enabled": True, "about_count": "multiple", "about": about, "about_sections": [extra]}
+    saved = client.put("/api/client/site", json=draft)
+    assert saved.status_code == 200, saved.text
+    reloaded = client.get("/api/client/site").json()
+    assert reloaded["hero_video_url"] == video_url
+    assert reloaded["about"]["video_url"] == video_url
+    assert reloaded["about_sections"] == [extra]
+    preview = client.post("/api/client/preview?mode=info", json=draft)
+    assert preview.status_code == 200, preview.text
+    assert preview.text.count(f'src="{video_url}"') == 3
+    assert client.post("/api/client/publish").status_code == 200
+    assert wait_for_publish(client)["state"] == "live"
+    released = next(path for path in (tmp_path / "releases" / str(created["id"])).iterdir() if path.is_dir())
+    assert (released / "index.html").is_file()
+    assert (released / "index.html").read_text(encoding="utf-8").count(f'src="{video_url}"') == 3
+    assert (released / video_url.lstrip("/")).read_bytes() == movie
+
+
+def test_video_upload_and_site_references_are_validated(client):
+    make_client(client)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    assert client.post("/api/client/video", files={"file": ("bad.mp4", b"not a video", "video/mp4")}).status_code == 400
+    assert client.put("/api/client/site", json={"hero_media": "video", "hero_video_url": "/uploads/999/" + "a" * 32 + ".mp4"}).status_code == 400
+
+
 def wait_for_publish(client, states=("live", "failed", "offline"), timeout=10):
     import time
     deadline = time.time() + timeout
@@ -2028,10 +2096,14 @@ def test_publish_runs_in_the_background_and_ends_live(client, tmp_path):
     assert published.status_code == 200
     assert published.json()["publish"]["state"] in ("building", "uploading", "live")
     status = wait_for_publish(client)
-    assert status["state"] == "live" and status["live_at"] and status["host"] == "SiteGenie" and status["uploads"] is False
+    assert status["state"] == "live" and status["live_at"] and status["host"] == "PageArc" and status["uploads"] is False
     releases = [path for path in (tmp_path / "releases" / "1").iterdir() if path.is_dir()]
     assert len(releases) == 1
-    assert "Published Name" in (releases[0] / "index.html").read_text(encoding="utf-8")
+    published_html = (releases[0] / "index.html").read_text(encoding="utf-8")
+    assert "Published Name" in published_html
+    assert "Made with PageArc" not in published_html
+    assert '<link rel="icon" href="/static/site-icon.svg">' in published_html
+    assert (releases[0] / "static" / "site-icon.svg").is_file()
     assert (releases[0] / "static" / "style.css").is_file()
     assert not (releases[0] / "static" / "builder.js").exists()
 
@@ -2132,3 +2204,14 @@ def test_admin_downloads_generated_website_files(client):
         assert "index.html" in bundle.namelist() and "static/site.js" in bundle.namelist()
         assert "static/builder.js" not in bundle.namelist()
     assert client.get("/api/admin/clients/9999/export.zip").status_code == 404
+
+
+def test_basic_plan_cannot_use_video(client):
+    make_client(client, plan="basic")
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    video = b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 64
+    assert client.post("/api/client/video", files={"file": ("a.mp4", video, "video/mp4")}).status_code == 403
+    assert client.put("/api/client/site", json={"hero_layout": "full", "hero_media": "video"}).status_code == 403
+    assert client.put("/api/client/site", json={"about": {"title": "", "description": "", "image_url": "", "media": "video", "video_url": ""}}).status_code == 403
+    ok = client.put("/api/client/site", json={"hero_layout": "full", "hero_media": "photo"})
+    assert ok.status_code == 200, ok.text

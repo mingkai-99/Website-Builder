@@ -1,8 +1,10 @@
-# SiteGenie
+# PageArc
+
+PageArc is the customer-facing name. Existing `sitegenie` hosting values and `SITEGENIE_*` environment settings remain supported for compatibility.
 
 ## Industry templates
 
-When creating a client, the admin chooses both an industry template and a Basic or Premium plan. The F&B, Products, and Services templates share the builder and public page layouts. F&B keeps its menu and table reservations. Products starts with a three-column product catalog and has no booking form. Services starts with a list of services; Premium clients can enable appointment enquiries. Service entries may include a duration. Appointment requests select a listed service and arrive in the existing booking inbox, where the owner confirms or declines them. These are requests, not automatic availability or appointment scheduling.
+When creating a client, the admin chooses both an industry template and a Basic or Premium plan. The F&B, Products, and Services templates share the builder and public page layouts. F&B keeps its menu and table reservations. Products starts with a three-column product catalog and has no booking form. Services starts with a list of services; Premium clients can enable appointment enquiries. Service entries may include a duration. Booking and appointment forms prepare a WhatsApp message for the visitor to send; the business confirms requests in WhatsApp.
 
 A first working version of a multi-client website platform for F&B, product catalogs, and service businesses.
 
@@ -18,14 +20,14 @@ A first working version of a multi-client website platform for F&B, product cata
 - Side-by-side template choices and a live desktop/mobile preview of unsaved edits
 - Backend support for menu items, optional dish pictures, restaurant details, logo, hero image, and multiple locations; wording and uploads are deferred from the current template setup screen
 - Publishing at /s/<restaurant-slug>
-- Optional table booking requests and a client inbox to confirm or decline them; restaurants can set a preferred advance notice in calendar days that warns guests without blocking enquiries
+- Optional table booking enquiries through WhatsApp; restaurants can set a preferred advance notice in calendar days that warns guests without blocking enquiries
 - Custom domain routing when the domain points to the deployment
 
 The client builder stores theme and layout choices, navigation behavior, the menu's small settings, and Yes/No choices for booking and careers. The preview uses sample photography, branches, careers, and a booking form where applicable so those sections can be designed before real content is entered. Branch addresses, job details, wording, and uploads will be handled in a later content step.
 
 ## Run locally
 
-Use Python 3.11 or newer and Node.js. On Windows, double-click `start.bat` or run `start-dev.ps1` in PowerShell. The launcher starts the FastAPI backend on port 8000 and a separate local web server on port 5174, each in its own window, then opens `http://127.0.0.1:5174/login`. The web server keeps the builder page and local assets available while the backend reloads or restarts. Preview requests reconnect when the backend returns; unsaved edits stay in the open tab, and Save now can be retried. The backend watches Python files and reloads automatically. To restart only the backend, close its window and run `start-dev.ps1` again; the web window stays open. Close both server windows to stop SiteGenie. For local testing, the backend creates admin@gmail.com and client@gmail.com with password Test@1234.
+Use Python 3.11 or newer and Node.js. On Windows, double-click `start.bat` or run `start-dev.ps1` in PowerShell. The launcher starts the FastAPI backend on port 8000 and a separate local web server on port 5174, each in its own window, then opens `http://127.0.0.1:5174/login`. The web server keeps the builder page and local assets available while the backend reloads or restarts. Preview requests reconnect when the backend returns; unsaved edits stay in the open tab, and Save now can be retried. The backend watches Python files and reloads automatically. To restart only the backend, close its window and run `start-dev.ps1` again; the web window stays open. Close both server windows to stop PageArc. For local testing, the backend creates admin@gmail.com and client@gmail.com with password Test@1234.
 
 To run manually, start these commands in separate PowerShell windows:
 
@@ -47,7 +49,7 @@ The app requires PostgreSQL through `DATABASE_URL` or a PostgreSQL connection UR
 
 For an existing SQLite installation, stop the backend, back up `data/site.db`, create an empty PostgreSQL database, and run `python -m scripts.migrate_sqlite_to_postgres` with `DATABASE_URL` set. The migration preserves site, user, session, and booking IDs and refuses to write into a nonempty destination. Keep `data/uploads/` and `data/session.key` in place. Verify login, published pages, and enquiries before retiring the SQLite backup. To inspect the new database in pgAdmin 4, register the PostgreSQL server and open the configured database.
 
-For HTTPS deployments, set COOKIE_SECURE=1. Back up PostgreSQL with `pg_dump` and also back up `data/uploads/` and `data/session.key`. A custom domain needs DNS pointed at the deployment. The client publishes a public SiteGenie review link at `/s/<restaurant-slug>`; the admin opens that link, then selects **Approve & activate**. A separately installed host worker checks DNS, provisions Nginx and HTTPS, tests the published site, and only then activates the domain. Later client publishes on the same approved domain need no new approval; changing the domain requires activation again. Without the worker, activation reports that automation is unavailable; see `deploy/staging/README.md` for installation and a real-domain test.
+For HTTPS deployments, set COOKIE_SECURE=1. Back up PostgreSQL with `pg_dump` and also back up `data/uploads/` and `data/session.key`. A custom domain needs DNS pointed at the deployment. The client publishes a public PageArc review link at `/s/<restaurant-slug>`; the admin opens that link, then selects **Approve & activate**. A separately installed host worker checks DNS, provisions Nginx and HTTPS, tests the published site, and only then activates the domain. Later client publishes on the same approved domain need no new approval; changing the domain requires activation again. Without the worker, activation reports that automation is unavailable; see `deploy/staging/README.md` for installation and a real-domain test.
 
 ## Tests
 
@@ -65,24 +67,24 @@ Booking is a request and manual confirmation workflow. It does not check table c
 
 Publish runs in the background and the builder shows its progress: *Preparing your website files* → *Sending your website to the web* → *Live*. The previous version stays online until the new one is fully sent, and a failed update reports the error and keeps the old version. Each publish builds a static copy of the published site (kept as the last three releases in `data/releases/<site id>/`, or `RELEASE_DIR`), then hands it to the configured hosting provider. Admins can download the latest copy from the client table (**Download files**).
 
-The admin chooses one **Hosting provider** per client. Existing clients and API callers that omit the choice remain on SiteGenie. Cloudflare Pages is implemented for the first trial; Hostinger remains a selectable placeholder and reports that publishing is not configured.
+The admin chooses one **Hosting provider** per client. Existing clients and API callers that omit the choice remain on PageArc. Cloudflare Pages is implemented for the first trial; Hostinger remains a selectable placeholder and reports that publishing is not configured.
 
 ### Cloudflare Pages setup
 
 1. Create a **Direct Upload** Pages project for each Cloudflare client. Set its production branch to `main`. The project name is the deployment target; for example, client slug `kopi` can map to project `sitegenie-kopi`.
 2. Install the Wrangler CLI on the publishing server and make `wrangler` available on `PATH` (or set `WRANGLER_BIN` to its executable path).
 3. Set `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with Cloudflare Pages Write permission as server secrets. Do not put the token in the client form or repository.
-4. Set `CLOUDFLARE_PROJECTS_JSON` to a JSON object mapping SiteGenie slugs to existing Pages project names, for example `{"kopi":"sitegenie-kopi"}`. Restart SiteGenie after changing these settings.
+4. Set `CLOUDFLARE_PROJECTS_JSON` to a JSON object mapping PageArc slugs to existing Pages project names, for example `{"kopi":"sitegenie-kopi"}`. Restart PageArc after changing these settings.
 5. Publish the client site. The admin list and client publish status show the Pages test URL after a successful upload. Check the actual Pages URL before connecting a client domain.
-6. For a Premium client domain, enter the `www` address in the builder and point its CNAME to the Pages hostname shown there. The admin selects **Approve & activate**; SiteGenie attaches the domain through the Pages API and checks its validation status. Share the custom domain only after the status becomes active.
+6. For a Premium client domain, enter the `www` address in the builder and point its CNAME to the Pages hostname shown there. The admin selects **Approve & activate**; PageArc attaches the domain through the Pages API and checks its validation status. Share the custom domain only after the status becomes active.
 
-Cloudflare sites with booking or appointment enquiries must have a WhatsApp number before publishing. The exported form opens a prefilled, unsent WhatsApp message and makes no request to SiteGenie. The visitor must tap **Send**; the business confirms the enquiry in WhatsApp.
+Cloudflare sites with booking or appointment enquiries must have a WhatsApp number before publishing. The exported form opens a prefilled, unsent WhatsApp message and makes no request to PageArc. The visitor must tap **Send**; the business confirms the enquiry in WhatsApp.
 
-If Cloudflare configuration or the project mapping is missing, publishing builds a downloadable release and a SiteGenie review link, then reports the external deployment as failed. An upload error does not overwrite the previous Pages deployment. The `pages.dev` hostname is inferred from the project name; if Cloudflare assigns a different hostname, confirm the exact hostname in Cloudflare before editing DNS.
+If Cloudflare configuration or the project mapping is missing, publishing builds a downloadable release and a PageArc review link, then reports the external deployment as failed. An upload error does not overwrite the previous Pages deployment. The `pages.dev` hostname is inferred from the project name; if Cloudflare assigns a different hostname, confirm the exact hostname in Cloudflare before editing DNS.
 
-For legacy SiteGenie clients, `HOSTING_PROVIDER` continues to choose the server's local publishing path:
+For legacy PageArc clients, `HOSTING_PROVIDER` continues to choose the server's local publishing path:
 
-- `sitegenie` (default): SiteGenie serves the published site itself, so nothing is uploaded.
+- `sitegenie` (default): PageArc serves the published site itself, so nothing is uploaded.
 - `folder`: copies each release into `HOSTING_FOLDER/<site slug>/` (swapped in only after the copy completes). Point a web server such as nginx at that folder, or sync it to a host.
 
 Hostinger deployment and domain activation are deferred. Its setup option remains for planning, but it cannot publish externally yet.
@@ -91,4 +93,4 @@ Hostinger deployment and domain activation are deferred. Its setup option remain
 
 Premium customers enter their website address in the builder's **URL & website status** step. The builder shows plain-language steps: add one DNS record at the domain provider, redirect the bare domain to `www`, then wait for the admin to activate HTTPS. Set `SITEGENIE_CNAME_TARGET` to the hostname customers should point their `www` CNAME at (for example the staging or Cloudflare-fronted hostname). If it is unset, the builder falls back to an A record using `SITEGENIE_PUBLIC_IPV4`. Customer-owned droplet hosting has been removed.
 
-For sites served by SiteGenie itself, `SITEGENIE_API_BASE` can record WhatsApp attempts as `started`, and sites without a WhatsApp number keep the existing SiteGenie booking endpoint. Static exports do not call either endpoint.
+For sites served by PageArc itself, `SITEGENIE_API_BASE` can record WhatsApp attempts as `started`, and sites without a WhatsApp number keep the existing PageArc booking endpoint. Static exports do not call either endpoint.
