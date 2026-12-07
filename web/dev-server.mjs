@@ -14,10 +14,15 @@ const mimeTypes = {
   '.webp': 'image/webp',
 };
 
-export function createDevServer({ backendPort = 8000, staticDir = resolve(projectDir, 'static'), loginFile = resolve(projectDir, 'templates/login.html') } = {}) {
+export function createDevServer({ backendPort = 8000, staticDir = resolve(projectDir, 'static'), loginFile = resolve(projectDir, 'templates/login.html'), logRequest = console.log } = {}) {
   let cachedBuilder = null;
   return http.createServer(async (request, response) => {
     const pathname = new URL(request.url, 'http://localhost').pathname;
+    const started = performance.now();
+    response.once('finish', () => {
+      const elapsed = Math.round(performance.now() - started);
+      logRequest(`[${new Date().toISOString()}] WEB ${request.method} ${JSON.stringify(pathname)} ${response.statusCode} ${elapsed}ms`);
+    });
     if (pathname === '/__dev/health') {
       response.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
       response.end(JSON.stringify({ service: 'tablefront-dev-web' }));

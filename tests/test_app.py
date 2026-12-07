@@ -231,6 +231,7 @@ def test_admin_downgrade_to_basic_clears_premium_settings(client):
     created = make_client(client, plan="premium")
     login(client, "owner@kopi.test", "OwnerPass123!")
     premium_content = {
+        "about_count": "multiple", "about_sections": [{"title": "Team", "description": "People", "layout": "split", "media": "photo", "image_url": "", "video_url": ""}],
         "theme": "custom", "promotion_enabled": True,
         "promotions": [{"title": "Promo", "description": "d", "image_url": "", "button_label": "", "button_url": "",
                          "starts_on": "", "ends_on": ""}],
@@ -258,6 +259,8 @@ def test_admin_downgrade_to_basic_clears_premium_settings(client):
     assert downgraded["booking_enabled"] is False and downgraded["booking_whatsapp"] == ""
     assert downgraded["career_enabled"] is False and downgraded["careers"] == []
     assert downgraded["custom_domain"] == ""
+    assert downgraded["about_count"] == "one"
+    assert downgraded["about_sections"] == []
     # the downgraded site still saves and previews without Premium fields re-submitted
     assert client.put("/api/client/site", json={"hero_layout": "split"}).status_code == 200
     assert client.put("/api/client/site", json={"theme": "custom"}).status_code == 403
@@ -2274,3 +2277,44 @@ def test_basic_plan_cannot_use_video(client):
     assert client.put("/api/client/site", json={"about": {"title": "", "description": "", "image_url": "", "media": "video", "video_url": ""}}).status_code == 403
     ok = client.put("/api/client/site", json={"hero_layout": "full", "hero_media": "photo"})
     assert ok.status_code == 200, ok.text
+
+
+def test_about_media_positions_save_preview_publish_and_validate(client, tmp_path):
+    created = make_client(client)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    extra = {"title": "Our team", "description": "Meet us", "layout": "split", "media": "photo", "image_url": "", "video_url": "", "image_position": "left"}
+    draft = {"about_enabled": True, "about_count": "multiple", "about": {"title": "Story", "description": "Hello", "image_url": "", "image_position": "right"}, "about_sections": [extra]}
+    assert client.put("/api/client/site", json=draft).status_code == 200
+    saved = client.get("/api/client/site").json()
+    assert saved["about"]["image_position"] == "right"
+    assert saved["about_sections"][0]["image_position"] == "left"
+    preview = client.post("/api/client/preview?mode=info", json=draft)
+    assert 'concept-about-extra media-left' in preview.text
+    assert client.post("/api/client/publish").status_code == 200
+    assert wait_for_publish(client)["state"] == "live"
+    release = next(path for path in (tmp_path / "releases" / str(created["id"])).iterdir() if path.is_dir())
+    assert 'concept-about-extra media-left' in (release / "index.html").read_text(encoding="utf-8")
+    for payload in [{"about": {**draft["about"], "image_position": "top"}}, {"about_sections": [{**extra, "image_position": "top"}]}]:
+        assert client.put("/api/client/site", json=payload).status_code == 400
+        assert client.post("/api/client/preview", json=payload).status_code == 400
+
+
+@pytest.mark.parametrize("plan", ["basic", "premium"])
+def test_multiple_about_sections_require_premium(client, tmp_path, plan):
+    make_client(client, plan=plan)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    page = client.get("/builder").text
+    assert ('name="concept-about-count" value="multiple"' in page) == (plan == "premium")
+    assert client.put("/api/client/site", json={"about_enabled": True, "about_count": "one", "about_sections": []}).status_code == 200
+    extra = {"title": "Team", "description": "People", "layout": "split", "media": "photo", "image_url": "", "video_url": ""}
+    expected = 403 if plan == "basic" else 200
+    for changes in ({"about_count": "multiple"}, {"about_sections": [extra]}):
+        assert client.post("/api/client/preview", json=changes).status_code == expected
+        assert client.put("/api/client/site", json=changes).status_code == expected
+    if plan == "basic":
+        # A previously saved Basic draft cannot bypass the restriction by publishing directly.
+        with sqlite3.connect(tmp_path / "site.db") as con:
+            raw = json.loads(con.execute("SELECT content FROM sites WHERE slug='kopi'").fetchone()[0])
+            raw.update(about_count="multiple", about_sections=[extra])
+            con.execute("UPDATE sites SET content=? WHERE slug='kopi'", (json.dumps(raw),))
+        assert client.post("/api/client/publish").status_code == 403

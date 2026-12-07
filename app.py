@@ -227,6 +227,8 @@ def validate_video_content(site, site_id):
     about = site["about"]
     if not isinstance(about, dict) or about.get("media", "photo") not in ("photo", "video") or not valid_video_url(about.get("video_url", "")):
         raise HTTPException(400, "Invalid About video")
+    if about.get("image_position", "right") not in ("left", "right"):
+        raise HTTPException(400, "Invalid About media position")
     sections = site["about_sections"]
     if not isinstance(sections, list) or len(sections) > 5:
         raise HTTPException(400, "Invalid About sections")
@@ -235,6 +237,8 @@ def validate_video_content(site, site_id):
             raise HTTPException(400, "Invalid About section")
         if any(not isinstance(section.get(key), str) or len(section[key]) > 2000 for key in ("title", "description")):
             raise HTTPException(400, "Invalid About section")
+        if section.get("image_position", "right") not in ("left", "right"):
+            raise HTTPException(400, "Invalid About media position")
         image_url, video_url = section.get("image_url", ""), section.get("video_url", "")
         if not isinstance(image_url, str) or (image_url and (not UPLOAD_URL_RE.fullmatch(image_url) or not image_url.startswith(f"/uploads/{site_id}/"))):
             raise HTTPException(400, "Invalid About photo")
@@ -474,6 +478,8 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
                     or any(isinstance(item, dict) and (item.get("media") == "video" or item.get("video_url")) for item in sections))
 
     def validate_plan_content(row, content):
+        if row["plan"] == "basic" and (content.get("about_count", "one") != "one" or content.get("about_sections")):
+            raise HTTPException(403, "Several About sections require Premium")
         if row["plan"] == "basic" and uses_video(content):
             raise HTTPException(403, "Video requires Premium")
         if row["plan"] == "basic" and (content["theme"] == "custom" or content["promotion_enabled"]
@@ -499,8 +505,8 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
         content["hero_video_url"] = ""
         about = content.get("about") if isinstance(content.get("about"), dict) else {}
         content["about"] = {**about, "media": "photo", "video_url": ""}
-        sections = content.get("about_sections") if isinstance(content.get("about_sections"), list) else []
-        content["about_sections"] = [{**section, "media": "photo", "video_url": ""} for section in sections if isinstance(section, dict)]
+        content["about_count"] = "one"
+        content["about_sections"] = []
         return content
 
     def validate_template_progress(progress):
@@ -1067,6 +1073,7 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
 
     def publish_locked(request, site_id):
         current = site_payload(get_site(site_id))
+        validate_plan_content(current, current)
         if not current["template_complete"]:
             raise HTTPException(400, "Finish and save your website template before publishing.")
         if not current["info_saved"]:

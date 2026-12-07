@@ -6,6 +6,37 @@ import { createDevServer } from '../web/dev-server.mjs';
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
 const stop = server => new Promise(resolve => server.close(resolve));
 
+test('request logs show the final status for pages, assets, redirects and backend failures', async () => {
+  const entries = [];
+  const backend = http.createServer((request, response) => {
+    response.writeHead(request.url.startsWith('/missing-page') ? 404 : 200);
+    response.end('page');
+  });
+  const backendPort = await listen(backend);
+  const web = createDevServer({ backendPort, logRequest: line => entries.push(line) });
+  const port = await listen(web);
+  try {
+    for (const [path, status] of [['/login', 200], ['/missing-page?token=private', 404], ['/static/missing.css', 404], ['/', 302]]) {
+      const response = await fetch(`http://127.0.0.1:${port}${path}`, { redirect: 'manual' });
+      assert.equal(response.status, status);
+      await response.text();
+    }
+    await stop(backend);
+    const unavailable = await fetch(`http://127.0.0.1:${port}/api/client/site`);
+    assert.equal(unavailable.status, 503);
+    await unavailable.text();
+    assert.equal(entries.length, 5);
+    for (const [index, path, status] of [[0, '/login', 200], [1, '/missing-page', 404], [2, '/static/missing.css', 404], [3, '/', 302], [4, '/api/client/site', 503]]) {
+      assert.ok(entries[index].includes(`GET ${JSON.stringify(path)} ${status} `), entries[index]);
+      assert.match(entries[index], /\d+ms$/);
+    }
+    assert.ok(entries.every(line => !line.includes('private')));
+  } finally {
+    if (backend.listening) await stop(backend);
+    await stop(web);
+  }
+});
+
 test('web page stays available while backend restarts', async () => {
   const makeBackend = () => http.createServer((request, response) => {
     response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
