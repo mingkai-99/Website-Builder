@@ -99,3 +99,18 @@ test('Cloudflare client opens its Pages site only after upload succeeds', () => 
   const live = publishState(site, { state: 'live', host: 'Cloudflare', hosting_url: 'https://cloud-test.pages.dev' });
   assert.equal(live['live-site-link'].href, 'https://cloud-test.pages.dev');
 });
+
+test('Cloudflare upload action identifies the saved preview and hosting separately', () => {
+  const site = { published: true, custom_domain: '', domain_active: false, slug: 'cloud', hosting_provider: 'cloudflare' };
+  const live = publishState(site, { state: 'live', host: 'Cloudflare', hosting_url: 'https://cloud-test.pages.dev' });
+  assert.match(live['publish-status'].textContent, /Cloudflare/);
+  assert.equal(live.publish.textContent, 'Generate & upload website');
+});
+
+test('local demo always opens a local copy even for an existing active domain', () => {
+  const site = { published: true, custom_domain: 'real.client.com', domain_active: true, slug: 'cloud', hosting_provider: 'cloudflare' };
+  const live = publishState(site, { state: 'live', demo: true, host: 'Cloudflare (local demo)', hosting_url: '/s/cloud' });
+  assert.equal(live['live-site-link'].href, '/s/cloud');
+  assert.equal(live['live-site-link'].textContent, 'Open uploaded demo');
+  assert.match(live['publish-status'].textContent, /Demo upload completed/);
+});

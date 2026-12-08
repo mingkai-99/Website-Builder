@@ -67,11 +67,13 @@ function showPanel(name){
   document.querySelector('.builder-editor').scrollTop=0;
   document.body.classList.toggle('builder-template-step',currentStage==='template');
   document.body.classList.toggle('builder-info-step',currentStage==='info');
+  document.body.classList.toggle('builder-publish-step',currentStage==='publish');
   document.querySelectorAll('.steps button').forEach(button=>button.classList.toggle('active',button.dataset.panel===name));
   document.querySelectorAll('.info-steps button').forEach(button=>button.classList.toggle('active',button.dataset.panel===name));
   const showUrlSettings=name==='publish'&&currentStage==='publish';
   document.querySelectorAll('.builder-panel').forEach(panel=>panel.hidden=panel.id!=='panel-'+name&&!(showUrlSettings&&panel.id==='panel-settings'));
-  if(name==='publish')updatePublishStatus();
+  if(name==='publish'){updatePublishStatus();if(typeof refreshDomainSetup==='function')refreshDomainSetup().catch(()=>{});}
+  if(currentStage==='template'&&typeof updateTemplatePresentation==='function')updateTemplatePresentation();
   if(!document.querySelector('.builder-preview').hidden)updatePreviewScale();
   if(!document.querySelector('.builder-preview').hidden)focusPreview();
 }
@@ -114,7 +116,7 @@ function showStage(stage){
   $('site-title').textContent=details[stage][0].toLowerCase().replace(/^./,c=>c.toUpperCase());
   const saveLabels={template:'Save template',info:'Save info',publish:'Save changes'};
   $('save').textContent=saveLabels[stage]||'Save';
-  $('save').hidden=false;
+  $('save').hidden=stage==='publish';
   $('discard-changes').hidden=stage!=='template';
   $('reset-draft').hidden=stage!=='template';
   setPreviewPresentation();
@@ -125,12 +127,53 @@ document.querySelectorAll('[data-stage]').forEach(button=>button.onclick=()=>sho
 function renderMenuChoiceImages(){
   const card=document.querySelector('.style-card[data-style="list"]');
   const upload=site.menu_source==='upload';
-  card.querySelector('img').src=upload?'/static/template-icons/list.svg':'/static/template-icons/cards.svg';
+  card.querySelector('img').src=upload?'/static/template-icons/list.svg?v=2':'/static/template-icons/cards.svg?v=2';
   card.querySelector('strong').textContent=upload?'Scrolling pages':'List';
   card.querySelector('span').textContent=upload?'Uploaded '+catalogTitle.toLowerCase()+' pages shown one after another.':'Everything on one scrolling page.';
 }
 const stepProgressKeys={header:'header',hero:'hero','about-style':'about','promotion-style':'promotion',style:'menu','location-style':'location','booking-style':'booking','career-style':'career',footer:'footer',theme:'theme'};
-function updateRequiredTags(){document.querySelectorAll('.steps button').forEach(button=>{const key=stepProgressKeys[button.dataset.panel];if(!key)return;const required=!templateChosen(key);let tag=button.querySelector('.required-tag');if(required&&!tag){tag=document.createElement('em');tag.className='required-tag';tag.textContent='Required';button.appendChild(tag);}else if(!required&&tag)tag.remove();button.classList.toggle('step-required',required);});}
+function templateChoiceProgress(progress={},keys=[],content=null){
+  const optional={about:'about_enabled',promotion:'promotion_enabled',booking:'booking_enabled',career:'career_enabled'};
+  const counted=keys.filter(key=>!content||!optional[key]||Boolean(content[optional[key]]));
+  const total=counted.length;
+  const chosen=counted.filter(key=>Boolean(progress?.[key])).length;
+  return {chosen,total,percent:total?Math.round(chosen/total*100):0};
+}
+function updateTemplatePresentation(){
+  if(!site||!$('template-completion'))return;
+  const tabs=[...document.querySelectorAll('.steps button')].filter(button=>!button.hidden);
+  const keys=tabs.map(button=>stepProgressKeys[button.dataset.panel]).filter(Boolean);
+  const progress=templateChoiceProgress(site.template_progress,keys,site);
+  const bar=$('template-completion');
+  bar.setAttribute('aria-valuenow',String(progress.chosen));
+  bar.setAttribute('aria-valuemax',String(progress.total));
+  bar.setAttribute('aria-valuetext',progress.chosen+' of '+progress.total+' sections chosen');
+  $('template-completion-fill').style.width=progress.percent+'%';
+  $('template-completion-label').textContent=progress.chosen+' of '+progress.total+' sections chosen';
+  for(const tab of tabs){
+    const active=tab.dataset.panel===currentPanel;
+    tab.setAttribute('aria-controls','panel-'+tab.dataset.panel);
+    if(active)tab.setAttribute('aria-current','step');else tab.removeAttribute('aria-current');
+  }
+  document.querySelectorAll('.builder-editor :is(.header-card,.visual-choice-card,.style-card,.location-style-card,.footer-style-card,.feature-style-card)').forEach(card=>{
+    card.classList.add('template-choice-card');
+    let badge=card.querySelector('.template-selection-badge');
+    if(!badge){badge=document.createElement('em');badge.className='template-selection-badge';badge.setAttribute('aria-hidden','true');badge.textContent='✓ Selected';card.appendChild(badge);}
+    badge.hidden=!card.classList.contains('active');
+  });
+  const selected=document.querySelector('#panel-'+currentPanel+' .template-choice-card.active strong');
+  if($('template-preview-choice'))$('template-preview-choice').textContent=selected?selected.textContent:'Design preview';
+}
+function templateNeedsLayout(content,key){
+  if(content.template_progress?.[key])return false;
+  const optional={about:'about_enabled',promotion:'promotion_enabled',booking:'booking_enabled',career:'career_enabled'};
+  return optional[key]?Boolean(content[optional[key]]):true;
+}
+function templateOptionalAnswer(content,key){
+  if(content[key+'_enabled'])return 'yes';
+  return content.template_progress?.[key]?'no':null;
+}
+function updateRequiredTags(){document.querySelectorAll('.steps button').forEach(button=>{const key=stepProgressKeys[button.dataset.panel];if(!key)return;const required=templateNeedsLayout(site,key);let tag=button.querySelector('.required-tag');if(required&&!tag){tag=document.createElement('em');tag.className='required-tag';tag.textContent='Required';button.appendChild(tag);}else if(!required&&tag)tag.remove();if(required){tag.dataset.requirement=site[key+'_enabled']===true?'enabled':'system';tag.title=tag.dataset.requirement==='enabled'?'You chose Yes for this section. Select its layout.':'Select a layout for this required section.';}button.classList.toggle('step-required',required);});}
 function renderStyle(){
   updateRequiredTags();
   document.querySelectorAll('.visual-choice-card[data-theme]').forEach(card=>{const active=templateChosen('theme')&&card.dataset.theme===site.theme;card.classList.toggle('active',active);card.setAttribute('aria-pressed',active?'true':'false');});
@@ -208,11 +251,14 @@ function renderStyle(){
   document.querySelectorAll('.feature-style-card[data-promotion-style]').forEach(card=>{const active=templateChosen('promotion')&&card.dataset.promotionStyle===site.promotion_style;card.classList.toggle('active',active);card.setAttribute('aria-pressed',active?'true':'false');});
   document.querySelectorAll('.feature-style-card[data-booking-style]').forEach(card=>{const active=templateChosen('booking')&&card.dataset.bookingStyle===site.booking_style;card.classList.toggle('active',active);card.setAttribute('aria-pressed',active?'true':'false');});
   document.querySelectorAll('.feature-style-card[data-career-style]').forEach(card=>{const active=templateChosen('career')&&card.dataset.careerStyle===site.career_style;card.classList.toggle('active',active);card.setAttribute('aria-pressed',active?'true':'false');});
-  document.querySelectorAll('[name="booking-enabled-choice"]').forEach(input=>input.checked=input.value===(site.booking_enabled?'yes':'no'));
+  document.querySelectorAll('[name="booking-enabled-choice"]').forEach(input=>input.checked=input.value===templateOptionalAnswer(site,'booking'));
   $('booking-notice-days').value=site.booking_notice_days??0;
-  document.querySelectorAll('[name="career-enabled-choice"]').forEach(input=>input.checked=input.value===(site.career_enabled?'yes':'no'));
-  document.querySelectorAll('[name="about-enabled-choice"]').forEach(input=>input.checked=input.value===(site.about_enabled?'yes':'no'));
-  document.querySelectorAll('[name="promotion-enabled-choice"]').forEach(input=>input.checked=input.value===(site.promotion_enabled?'yes':'no'));
+  document.querySelectorAll('[name="career-enabled-choice"]').forEach(input=>input.checked=input.value===templateOptionalAnswer(site,'career'));
+  document.querySelectorAll('[name="about-enabled-choice"]').forEach(input=>input.checked=input.value===templateOptionalAnswer(site,'about'));
+  document.querySelectorAll('[name="promotion-enabled-choice"]').forEach(input=>input.checked=input.value===templateOptionalAnswer(site,'promotion'));
+  for(const key of ['about','promotion','booking','career']){
+    $(key+'-disabled-note').textContent=templateOptionalAnswer(site,key)===null?'Choose Yes or No to finish this section.':'This section will not appear on your website.';
+  }
   $('about-style-options').hidden=!site.about_enabled;
   $('concept-about-choice').hidden=!site.about_enabled;
   $('about-disabled-note').hidden=site.about_enabled;
@@ -232,6 +278,7 @@ function renderStyle(){
   $('menu-hover-effect').value=site.menu_hover_effect;
   $('menu-hover-effect').closest('label').hidden=uploadMenu;
   window.builderConcept?.renderOptions(site);
+  updateTemplatePresentation();
 }
 document.querySelectorAll('.style-card').forEach(card=>card.onclick=()=>{site.menu_style=card.dataset.style;chooseTemplate('menu');renderStyle();renderMenuPages();scrollToOptionSettings('menu-layout-settings');message(catalogTitle+' layout changed. Select Save to keep this change.');queuePreview();});
 $('hide-photos').onchange=event=>{site.show_photos=!event.target.checked;renderMenuChoiceImages();queuePreview();};
@@ -421,7 +468,7 @@ function collectDraft(){
   const draft=collectTemplateDraft();
   collectCareers();collectLocations();collectPromotions();
   const media=window.builderConcept.draftMedia();
-  Object.assign(draft,{business_name:$('business-name').value,description:$('description').value,phone:$('phone').value,contact_email:$('contact-email').value.trim(),booking_whatsapp:$('booking-whatsapp').value.trim(),logo_url:site.logo_url,hero_url:site.hero_url,hero_media:media.hero_media,hero_video_url:media.hero_video_url,menu:site.menu,menu_source:site.menu_source,menu_pages:site.menu_pages,locations:site.locations,careers:site.careers,promotions:site.promotions,promotion:site.promotion,about:{title:$('about-title').value,description:$('about-description').value,image_url:site.about.image_url,...media.about},about_count:media.about_count,about_sections:media.about_sections,social_links:collectSocialLinks(),custom_domain:$('custom-domain').value});
+  Object.assign(draft,{business_name:$('business-name').value,description:$('description').value,phone:$('phone').value,contact_email:$('contact-email').value.trim(),booking_whatsapp:$('booking-whatsapp').value.trim(),logo_url:site.logo_url,hero_url:site.hero_url,hero_media:media.hero_media,hero_video_url:media.hero_video_url,menu:site.menu,menu_source:site.menu_source,menu_pages:site.menu_pages,locations:site.locations,careers:site.careers,promotions:site.promotions,promotion:site.promotion,about:{title:$('about-title').value,description:$('about-description').value,image_url:site.about.image_url,...media.about},about_count:media.about_count,about_sections:media.about_sections,social_links:collectSocialLinks(),custom_domain:site.custom_domain});
   Object.assign(site,{hero_media:draft.hero_media,hero_video_url:draft.hero_video_url,about:draft.about,about_count:draft.about_count,about_sections:draft.about_sections});
   site.business_name=draft.business_name;
   if(draft.business_name.trim())site.name=draft.business_name.trim();
@@ -606,7 +653,8 @@ async function load(url='/api/client/site'){
   $('site-title').textContent=site.name;
   $('business-name').value=site.business_name||site.name;$('description').value=site.description;$('phone').value=site.phone;$('contact-email').value=site.contact_email||'';$('booking-whatsapp').value=site.booking_whatsapp||'';$('custom-domain').value=site.custom_domain;
   $('about-title').value=site.about.title;$('about-description').value=site.about.description;
-  $('website-url').value=location.origin+'/s/'+site.slug;
+  $('website-url').value=location.origin+'/review/'+encodeURIComponent(site.slug);
+  $('open-saved-preview').href=$('website-url').value;
   updateDnsRecord();
   updateSetupGuide();
   $('hide-photos').checked=!site.show_photos;
@@ -642,6 +690,22 @@ $('remove-career-poster').onclick=()=>{site.career_poster_url='';$('career-poste
 $('add-promotion').onclick=()=>{collectPromotions();if(site.promotions.length>=6)return;site.promotions.push({title:'',description:'',image_url:'',button_label:'',button_url:'',starts_on:'',ends_on:''});renderPromotions();queuePreview();};
  $('add-location').onclick=()=>{collectLocations();site.locations.push({name:'',address:'',hours:'',image_url:''});renderLocations();queuePreview();};
 function updateDnsRecord(){
+  if(typeof window!=='undefined'&&window.domainSetup){
+    const state=window.domainSetup;
+    const record=state.record;
+    const ready=Boolean(state.domain&&record?.target);
+    $('dns-record').hidden=!ready;
+    $('dns-unavailable').hidden=ready;
+    $('copy-dns-record').disabled=!ready;
+    $('dns-type').textContent=record?.type||'CNAME';
+    $('dns-name').textContent=record?.host||state.domain||'';
+    $('dns-value').textContent=record?.target||'';
+    $('dns-host-hint').textContent=(record?.note||'')+(state.domain?' Full website address: '+state.domain+'.':'');
+    $('dns-simple-instruction').textContent=record?.apex&&state.provider==='cloudflare'?'This is a bare domain. Set up Cloudflare DNS using the instructions below.':ready?'Ask your domain provider to add this record for '+state.domain+'.':'';
+    $('dns-heading').textContent=state.demo?'Example DNS settings':'Point your address to your website';
+    $('dns-publish-help').textContent=state.demo?'Demo only: try Check DNS after simulating the admin connection. No domain provider changes are needed.':'After your admin connects the domain, add the record at your provider and select Check DNS.';
+    return;
+  }
   const panel=$('panel-settings').dataset;
   const cname=(panel.cnameTarget||'').trim();
   const ip=(panel.dnsIpv4||'').trim();
@@ -665,14 +729,15 @@ function updateSetupGuide(){
 }
 async function copyDnsRecord(){
   if($('copy-dns-record').disabled)return;
-  await navigator.clipboard.writeText('Type: '+($('dns-type')?.textContent||'A')+'\nName: '+$('dns-name').textContent+'\nValue: '+$('dns-value').textContent+'\nTTL: 300 seconds');
+  const demo=typeof window!=='undefined'&&window.domainSetup?.demo;
+  await navigator.clipboard.writeText((demo?'LOCAL DEMO ONLY — do not add these DNS records.\n':'')+'Type: '+($('dns-type')?.textContent||'A')+'\nName: '+$('dns-name').textContent+'\nValue: '+$('dns-value').textContent+'\nTTL: 300 seconds');
 }
 let publishPolling=false;
 function renderPublishProgress(){
   const list=$('publish-progress');
   if(!list)return;
   const ps=window.publishStatus;
-  const visible=Boolean(ps&&['building','uploading','failed'].includes(ps.state));
+  const visible=Boolean(ps&&['building','uploading','failed','live'].includes(ps.state));
   list.hidden=!visible;
   if(!visible)return;
   const order=['preparing','sending','live'];
@@ -680,7 +745,7 @@ function renderPublishProgress(){
   list.querySelectorAll('li').forEach(item=>{
     const index=order.indexOf(item.dataset.step);
     item.hidden=item.dataset.step==='sending'&&!ps.uploads;
-    item.className=ps.state==='failed'&&index===now?'failed':index<now?'done':index===now?'active':'';
+    item.className=ps.state==='live'?'done':ps.state==='failed'&&index===now?'failed':index<now?'done':index===now?'active':'';
   });
 }
 function formatPublishTime(value){
@@ -688,7 +753,7 @@ function formatPublishTime(value){
   return Number.isNaN(date.getTime())?'':date.toLocaleString([],{dateStyle:'medium',timeStyle:'short'});
 }
 async function refreshPublishStatus(){
-  const response=await fetch('/api/client/publish-status');
+  const response=await fetch('/api/client/publish-status',{cache:'no-store'});
   if(!response.ok)return null;
   window.publishStatus=await response.json();
   updatePublishStatus();
@@ -700,12 +765,12 @@ async function pollPublishStatus(){
   let status=null;
   try{
     for(let attempt=0;attempt<200;attempt++){
-      status=await refreshPublishStatus();
+      try{status=await refreshPublishStatus();}catch{await new Promise(resolve=>setTimeout(resolve,1500));continue;}
       if(!status||!['building','uploading'].includes(status.state))break;
       await new Promise(resolve=>setTimeout(resolve,1500));
     }
   }finally{publishPolling=false;}
-  if(status?.state==='live')message('Your website is updated and live.');
+  if(status?.state==='live'){message('Your website is updated and live.');refreshDomainSetup().catch(()=>{});}
   else if(status?.state==='failed')message('Your last update did not go live. Your previous version is still showing.',false);
 }
 function updatePublishStatus(){
@@ -737,6 +802,16 @@ function updatePublishStatus(){
     $('live-site-link').href=site.custom_domain&&site.domain_active?'https://'+site.custom_domain:cloudLive&&ps.hosting_url?ps.hosting_url:'/s/'+encodeURIComponent(site.slug);
     $('live-site-link').textContent=cloudLive?'Open Cloudflare website':'Open review';
   }
+  if(site.hosting_provider==='cloudflare'){
+    $('publish-heading').textContent='Generate & upload your website';
+    $('publish-intro').textContent='Build a copy of your saved Website Info and send it to Cloudflare. Save your website info before uploading. Domain connection and DNS checks are separate steps below.';
+    $('publish').textContent='Generate & upload website';
+    if(ps?.state==='live')$('publish-status').textContent='Your latest upload is live on Cloudflare Pages.';
+  }
+  if($('open-saved-preview')){
+    $('website-summary').textContent=site.info_saved?'Your saved preview is ready. Saving Website Info updates this link.':'Save your Website Info to prepare your preview link.';
+    $('preview-link-help').textContent='Shows your latest saved content. You can review and share this link before uploading to your live website.';
+  }
   const busy=Boolean(ps&&['building','uploading'].includes(ps.state));
   $('publish').disabled=busy;
   if(busy){
@@ -750,7 +825,14 @@ function updatePublishStatus(){
     $('publish-status').textContent=$('publish-status').textContent+' Last updated '+(typeof formatPublishTime==='function'?formatPublishTime(ps.live_at):ps.live_at)+'.';
   }
   if(typeof renderPublishProgress==='function')renderPublishProgress();
+  if(ps?.demo){
+    $('live-site-link').href='/s/'+encodeURIComponent(site.slug);
+    $('live-site-link').textContent='Open uploaded demo';
+    $('publish-intro').textContent='Generate a copy of your saved Website Info and simulate a Cloudflare upload. Everything stays on this local server.';
+    if(ps.state==='live')$('publish-status').textContent='Demo upload completed.'+(ps.live_at?' Last updated '+formatPublishTime(ps.live_at)+'.':'');
+  }
   if(currentPanel==='publish')updatePublishReview();
+  if(typeof renderDomainSetup==='function')renderDomainSetup();
 }
 function updatePublishReview(){
   if(!site)return;
@@ -772,8 +854,109 @@ function updatePublishReview(){
   }
   const awaitingAdmin=Boolean(site.custom_domain&&!site.domain_active);
   const label=site.published?(awaitingAdmin?'Update review link':'Update live website'):(site.custom_domain?(site.domain_active?'Republish website':'Publish review link'):'Publish website');
-  $('publish').textContent=label+(warnings.length?' anyway':'');
+  $('publish').textContent=site.hosting_provider==='cloudflare'?'Generate & upload website':label+(warnings.length?' anyway':'');
 }
+function publishingSteps(site={}, publication={}, setup={}){
+  const savedDomain=site.custom_domain||'';
+  const matches=Boolean(savedDomain&&setup.domain===savedDomain&&setup.published_domain===savedDomain);
+  const upload=publication.state||setup.upload_state||'idle';
+  const addressChanged=Boolean(savedDomain&&setup.domain===savedDomain&&'published_domain' in setup&&setup.published_domain!==savedDomain);
+  const status=(value,done,label)=>value===done?{state:'done',label}:value==='failed'?{state:'failed',label:'Needs attention'}:['pending','initializing','checking_dns','configuring_https','queued','testing'].includes(value)?{state:'active',label:'Waiting'}:{state:'pending',label:'Not started'};
+  return [
+    {state:site.info_saved?'done':'pending',label:site.info_saved?'Ready':'Save info first'},
+    {state:savedDomain?'done':'optional',label:savedDomain?'Saved':'Optional'},
+    upload==='live'?(addressChanged?{state:'pending',label:'Upload again'}:{state:'done',label:'Uploaded'}):upload==='failed'?{state:'failed',label:'Upload failed'}:['building','uploading'].includes(upload)?{state:'active',label:upload==='building'?'Preparing':'Uploading'}:{state:'pending',label:'Not uploaded'},
+    status(matches?setup.connection?.state:null,'connected','Connected'),
+    status(matches?setup.dns?.state:null,'verified','Verified'),
+    status(matches?setup.https?.state:null,'ready','Secure'),
+  ];
+}
+function renderPublishingOverview(){
+  if(!$('publishing-overview')||!site)return;
+  const steps=publishingSteps(site,window.publishStatus||{},window.domainSetup||{});
+  const address=$('custom-domain')?.value.trim().toLowerCase().replace(/^https?:\/\//,'').replace(/\/$/,'');
+  if(address!==undefined&&address!==(site.custom_domain||''))steps[1]={state:'pending',label:'Save address'};
+  let currentFound=false;
+  for(let i=0;i<steps.length;i++){
+    const value=steps[i];const number=i+1;
+    const link=$('flow-step-'+number);
+    const current=!currentFound&&['pending','active','failed'].includes(value.state);
+    if(current){link.setAttribute('aria-current','step');currentFound=true;}else link.removeAttribute('aria-current');
+    link.dataset.state=value.state;
+    $('flow-state-'+number).textContent=value.label;
+    $('flow-icon-'+number).textContent=value.state==='done'?'✓':value.state==='failed'?'!':String(number);
+    const badge=$('step-badge-'+number);
+    badge.dataset.state=value.state;badge.textContent=value.label;
+  }
+}
+function renderDomainSetup(){
+  renderPublishingOverview();
+  const state=window.domainSetup;
+  if(!state||!$('address-save-status'))return;
+  $('address-save-status').textContent=state.domain?'Saved address: '+state.domain:'No custom address saved. You can use your hosting address.';
+  $('address-save-status').dataset.state=state.domain?'saved':'not_started';
+  const labels={not_started:'Not started',connected:'Connected',verified:'Verified',ready:'Ready',pending:'Waiting',failed:'Failed'};
+  for(const [step,id] of [['connection','connection-step-status'],['dns','dns-step-status'],['https','https-step-status']]){
+    const value=state[step]||{state:'not_started'};
+    $(id).dataset.state=value.state;
+    $(id).textContent=(labels[value.state]||value.state)+'. '+(value.message||'')+(value.checked_at?' Last checked '+formatPublishTime(value.checked_at)+'.':'');
+  }
+  const canCheck=Boolean(state.domain&&state.published&&state.upload_state==='live'&&state.published_domain===state.domain);
+  $('check-dns').disabled=!canCheck||(state.demo&&state.connection?.state!=='connected');
+  $('check-https').disabled=!canCheck||state.dns?.state!=='verified';
+  if($('demo-connect-domain'))$('demo-connect-domain').disabled=!canCheck;
+  const ready=canCheck&&state.https?.state==='ready';
+  $('live-address-block').hidden=!ready;
+  $('live-address').value=ready?'https://'+state.domain:'';
+  $('open-custom-domain').href=ready?(state.demo?'/s/'+encodeURIComponent(site.slug):'https://'+state.domain):'#';
+  $('open-custom-domain').textContent=state.demo?'Open demo website':'Open website';
+  if(state.demo){
+    $('live-site-link').href='/s/'+encodeURIComponent(site.slug);
+    if(window.publishStatus?.state==='live')$('live-site-link').textContent='Open uploaded demo';
+    $('domain-status').textContent=ready?'Demo complete. Your simulated address is connected; Open demo website shows the local uploaded copy.':'Local demo: complete each step above. No real domain changes are required.';
+    $('publish-next-step').textContent=ready?'Demo complete. You can try another address or open your local website.':'Next: simulate the admin connection, then try Check DNS and Check secure connection below.';
+  }else if(ready){$('domain-status').textContent='Your custom domain is connected and HTTPS is ready.';}
+  updateDnsRecord();
+}
+async function refreshDomainSetup(){
+  const r=await fetch('/api/client/domain',{cache:'no-store'});
+  if(!r.ok)throw Error('Could not refresh domain status. Try again.');
+  window.domainSetup=await r.json();renderDomainSetup();return window.domainSetup;
+}
+async function runDomainAction(buttonId,path,method='POST',body=null){
+  const button=$(buttonId);const label=button.textContent;
+  button.disabled=true;button.textContent=buttonId==='save-domain'?'Saving…':buttonId==='demo-connect-domain'?'Connecting…':'Checking…';
+  try{
+    const r=await fetch(path,{method,headers:{'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
+    const result=await r.json();
+    if(!r.ok)throw Error(result.detail||'This step could not finish. Try again.');
+    window.domainSetup=result;
+    if(buttonId==='save-domain'){
+      site.custom_domain=result.domain;site.domain_active=false;$('custom-domain').value=result.domain;
+      if(savedDraftJson){const saved=JSON.parse(savedDraftJson);saved.custom_domain=result.domain;savedDraftJson=JSON.stringify(saved);}
+      message('Website address saved. Your live website is unchanged.');
+    }
+    renderDomainSetup();
+  }catch(error){
+    const id=buttonId==='check-dns'?'dns-step-status':buttonId==='check-https'?'https-step-status':buttonId==='demo-connect-domain'?'connection-step-status':'address-save-status';
+    $(id).textContent=error.message||'Could not finish. Check your connection and try again.';
+    $(id).dataset.state='failed';
+  }finally{button.textContent=label;button.disabled=false;if(window.domainSetup&&buttonId!=='save-domain'){
+    const state=window.domainSetup;const canCheck=state.domain&&state.published&&state.upload_state==='live'&&state.published_domain===state.domain;
+    $('check-dns').disabled=!canCheck||(state.demo&&state.connection?.state!=='connected');$('check-https').disabled=!canCheck||state.dns?.state!=='verified';
+  }}
+}
+$('save-domain').onclick=()=>runDomainAction('save-domain','/api/client/domain','PUT',{domain:$('custom-domain').value});
+if($('copy-preview-link'))$('copy-preview-link').onclick=async()=>{
+  try{await navigator.clipboard.writeText($('website-url').value);message('Preview link copied.');}catch{message('Could not copy. Select and copy the preview link above.',false);}
+};
+if($('demo-connect-domain'))$('demo-connect-domain').onclick=()=>runDomainAction('demo-connect-domain','/api/client/domain/demo-connect');
+$('check-dns').onclick=()=>runDomainAction('check-dns','/api/client/domain/check-dns');
+$('check-https').onclick=()=>runDomainAction('check-https','/api/client/domain/check-https');
+$('refresh-domain').onclick=async()=>{
+  $('refresh-domain').disabled=true;
+  try{await refreshDomainSetup();}catch(error){$('connection-step-status').textContent=error.message;}finally{$('refresh-domain').disabled=false;}
+};
 document.querySelectorAll('[data-template-panel]').forEach(button=>button.onclick=()=>{showStage('template');showPanel(button.dataset.templatePanel);});
 async function saveChanges(){
   if(!site)return false;
@@ -791,7 +974,7 @@ async function saveChanges(){
     site.domain_active=d.domain_active;
     site.custom_domain=d.custom_domain;
     updateSetupGuide();
-    message(hasUnsavedChanges()?'New unsaved changes. Select Save.':justCompleted?'Template saved. Website info is now unlocked.':'Draft saved.');
+    message(hasUnsavedChanges()?'New unsaved changes. Select Save.':justCompleted?'Template saved. Website info is now unlocked.':'Changes saved. Your preview is updated.');
     updatePublishStatus();return true;
   }catch(error){message('Could not save draft. Check your connection.',false);return false;}};
   saveChain=saveChain.then(task,task);
@@ -828,14 +1011,26 @@ async function discardChanges(){
   }finally{button.disabled=false;$('save').disabled=false;}
 }
 $('discard-changes').onclick=discardChanges;
-$('custom-domain').addEventListener('input',()=>{updateDnsRecord();updateSetupGuide();});
+$('custom-domain').addEventListener('input',()=>{$('address-save-status').textContent='Address changed. Select Save address to keep it.';renderPublishingOverview();});
 $('copy-dns-record').onclick=async()=>{try{await copyDnsRecord();message('DNS record copied.');}catch{message('Could not copy the DNS record. Please copy the values shown.',false);}};
-$('publish').onclick=async()=>{if(!await saveChanges()||hasUnsavedChanges())return;const r=await fetch('/api/client/publish',{method:'POST'});if(r.ok){const result=await r.json();site.published=true;window.publishStatus=result.publish;updatePublishStatus();message('Publishing started. You can keep editing while it finishes.');pollPublishStatus();}else{const d=await r.json().catch(()=>({}));message(d.detail||'Could not publish website.',false);}};
+$('publish').onclick=async()=>{
+  if(hasUnsavedChanges()){message('Save changes in Website Info before uploading.',false);return;}
+  const entered=$('custom-domain').value.trim().toLowerCase().replace(/^https?:\/\//,'').replace(/\/$/,'');
+  if(entered!==(site.custom_domain||'')){message('Select Save address before uploading.',false);return;}
+  $('publish').disabled=true;
+  try{
+    const r=await fetch('/api/client/publish',{method:'POST'});
+    const result=await r.json();
+    if(!r.ok)throw Error(result.detail||'Could not publish website.');
+    site.published=true;window.publishStatus=result.publish;updatePublishStatus();
+    message('Publishing started. You can keep editing while it finishes.');pollPublishStatus();
+  }catch(error){message(error.message||'Upload could not start. Try again.',false);updatePublishStatus();}
+};
 $('unpublish').onclick=async()=>{if(!confirm('Take your website offline? Visitors will see it as unavailable until you publish again.'))return;const r=await fetch('/api/client/unpublish',{method:'POST'});if(r.ok){const result=await r.json();site.published=false;window.publishStatus=result.publish;updatePublishStatus();message('Website unpublished.');}};
 window.addEventListener('beforeunload',event=>{if(!allowLeave&&hasUnsavedChanges()){event.preventDefault();event.returnValue='';}});
 document.addEventListener('input',event=>{if(event.target.closest('.builder-panel'))queuePreview();});
 document.addEventListener('change',event=>{if(event.target.closest('.builder-panel'))queuePreview();});
-document.querySelectorAll('.preview-device button').forEach(button=>button.onclick=()=>{document.querySelectorAll('.preview-device button').forEach(item=>item.classList.toggle('active',item===button));$('preview-frame-wrap').classList.toggle('mobile',button.dataset.width==='mobile');updatePreviewScale();focusPreview();});
+document.querySelectorAll('.preview-device button').forEach(button=>button.onclick=()=>{document.querySelectorAll('.preview-device button').forEach(item=>{item.classList.toggle('active',item===button);item.setAttribute('aria-pressed',item===button?'true':'false');});$('preview-frame-wrap').classList.toggle('mobile',button.dataset.width==='mobile');updatePreviewScale();focusPreview();});
 async function openPreviewTab(){
   if(!site)return;
   const tab=window.open('','_blank');

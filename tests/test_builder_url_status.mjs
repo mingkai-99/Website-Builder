@@ -52,19 +52,19 @@ for (const plan of ['basic', 'premium']) {
     });
     vm.runInContext(source.slice(stageStart, stageEnd), context);
     context.showStage('publish');
-    assert.equal(fields.get('save').hidden, false);
+    assert.equal(fields.get('save').hidden, true);
     assert.equal(fields.get('save').textContent, 'Save changes');
     assert.equal(fields.get('stage-eyebrow').textContent, 'URL & WEBSITE STATUS');
   });
 }
 
-test('Premium publishing starts with status and reveals optional technical setup', () => {
+test('publishing shows preview and address cards without hiding domain instructions', () => {
   const settings = html.slice(html.indexOf('<section id="panel-settings"'), html.indexOf('<section id="panel-publish"'));
   assert.ok(settings.indexOf('id="website-summary"') < settings.indexOf('id="website-url"'));
-  assert.match(settings, /<details id="custom-domain-setup"[^>]*>\s*<summary>/);
-  assert.match(settings, /<details id="dns-technical-details"[^>]*>\s*<summary>/);
+  assert.match(settings, /<div id="custom-domain-setup" class="panel domain-card">/);
+  assert.doesNotMatch(html, /<details id="(?:custom-domain-setup|dns-technical-details)"/);
   assert.doesNotMatch(settings, /droplet/i);
-  for (const id of ['custom-domain', 'connect-steps', 'dns-record']) {
-    assert.ok(settings.includes(`id="${id}"`), `${id} remains available`);
+  for (const id of ['custom-domain', 'save-domain', 'check-dns', 'check-https', 'dns-record']) {
+    assert.ok(html.includes(`id="${id}"`), `${id} remains available`);
   }
 });

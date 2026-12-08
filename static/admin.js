@@ -53,7 +53,7 @@ function renderClients(){
     const siteStatus=!c.published?'Draft':c.publish_state==='failed'?'Publish failed':['building','uploading'].includes(c.publish_state)?'Publishing':awaitingAdmin?'Review ready':'Live';
     const domainNote=!c.published?'Not published':c.domain_active?'Domain live':progress[state]||'Awaiting admin approval';
     const missing=!c.custom_domain&&!c.published?'Add a custom domain and publish the review link':!c.custom_domain?'Add a custom domain in the website builder':!c.published?'Publish the review link first':'';
-    const action=['sitegenie','cloudflare'].includes(c.hosting_provider)&&!c.domain_active?'<button class="text-button activate-domain" data-id="'+c.id+'"'+(busy||missing||c.publish_state==='failed'?' disabled':'')+'>'+(busy?'Activating…':state==='failed'?'Retry activation':'Approve & activate')+'</button>':'';
+    const action=['sitegenie','cloudflare'].includes(c.hosting_provider)&&!c.domain_active?'<button class="text-button activate-domain" data-id="'+c.id+'"'+(busy||missing||c.publish_state==='failed'?' disabled':'')+'>'+(c.hosting_provider==='cloudflare'?(busy?'Connecting…':state==='failed'?'Retry connection':'Connect domain'):(busy?'Activating…':state==='failed'?'Retry activation':'Approve & activate'))+'</button>':'';
     const editAction='<button class="text-button edit-client" data-id="'+c.id+'">Edit</button>';
     const filesAction=c.release_built_at?'<a href="/api/admin/clients/'+c.id+'/export.zip" download title="Generated '+escapeHtml(c.release_built_at)+'">Download files</a>':'';
     const detail=c.domain_setup_message?'<small>'+escapeHtml(c.domain_setup_message)+'</small>':'';

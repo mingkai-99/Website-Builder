@@ -20,6 +20,8 @@ if ($Backend) {
     $dataDir = Join-Path $projectDir 'data'
     $venvPython = Join-Path $projectDir '.venv\Scripts\python.exe'
     $env:TABLEFRONT_DEMO_ACCOUNTS = '1'
+    # Local flow preview: never upload or connect real customer domains.
+    if (-not $env:SITEGENIE_LOCAL_DEMO) { $env:SITEGENIE_LOCAL_DEMO = '1' }
     if (-not $env:SITEGENIE_PUBLIC_IPV4) {
         $stagingEnvExample = Join-Path $projectDir 'deploy\staging\sitegenie-staging.env.example'
         if (Test-Path -LiteralPath $stagingEnvExample) {
