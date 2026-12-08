@@ -7,6 +7,7 @@ import secrets
 import shutil
 import subprocess
 import tempfile
+from copy import copy
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -14,6 +15,7 @@ import httpx
 
 SITE_KEY_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 PAGES_PROJECT_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+PAGES_SUBDOMAIN_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}\.pages\.dev$")
 HOSTNAME_RE = re.compile(r"^(?=.{4,253}$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$")
 UNAVAILABLE_PAGE = ("<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Temporarily unavailable</title>"
                     "<main><h1>This website is temporarily unavailable</h1><p>Please check again soon.</p></main>")
@@ -97,7 +99,7 @@ class DemoHosting(HostingProvider):
 
 
 class CloudflarePagesHosting(HostingProvider):
-    """Upload a built release to an existing Cloudflare Pages Direct Upload project."""
+    """Provision a Cloudflare Pages Direct Upload destination and upload releases."""
 
     name = "cloudflare"
     label = "Cloudflare"
@@ -107,6 +109,48 @@ class CloudflarePagesHosting(HostingProvider):
         self.api_token = api_token
         self.projects = projects
         self.wrangler_bin = wrangler_bin
+        self.project_urls = {}
+
+    def for_project(self, site_key: str, project: str, subdomain: str):
+        """Bind one site's saved destination without changing the shared provider."""
+        provider = copy(self)
+        provider.projects = {**self.projects, site_key: project}
+        provider.project_urls = {**self.project_urls, site_key: 'https://' + subdomain}
+        return provider
+
+    def ensure_project(self, project: str) -> str:
+        """Recover a reserved project or create it, returning its actual hostname."""
+        if not PAGES_PROJECT_RE.fullmatch(project):
+            raise ValueError('Invalid Cloudflare Pages project name')
+        endpoint = f'https://api.cloudflare.com/client/v4/accounts/{self.account_id}/pages/projects'
+        headers = {'Authorization': f'Bearer {self.api_token}'}
+        try:
+            response = httpx.request('GET', endpoint + '/' + project, headers=headers, timeout=30)
+            if response.status_code == 404:
+                response = httpx.request('POST', endpoint, headers=headers,
+                                         json={'name': project, 'production_branch': 'main'}, timeout=30)
+                if response.status_code in (400, 409):
+                    # Another process may have created this durable reservation.
+                    existing = httpx.request('GET', endpoint + '/' + project, headers=headers, timeout=30)
+                    if existing.is_success:
+                        response = existing
+            if response.status_code in (401, 403):
+                raise ValueError('Cloudflare project setup was denied. Ask your admin to check the account and Pages Edit permission.')
+            if response.status_code == 429:
+                raise ValueError('Cloudflare project setup is rate limited. Try uploading again later.')
+            if not response.is_success:
+                raise ValueError(f'Cloudflare could not set up the website project (HTTP {response.status_code}). Ask your admin to check account limits and retry.')
+            try:
+                payload = response.json()
+            except ValueError:
+                raise ValueError('Cloudflare returned an invalid website project. Try uploading again or contact your admin.') from None
+            result = payload.get('result') if isinstance(payload, dict) else None
+            if (not isinstance(payload, dict) or not payload.get('success') or not isinstance(result, dict) or result.get('name') != project
+                    or not isinstance(result.get('subdomain'), str) or not PAGES_SUBDOMAIN_RE.fullmatch(result['subdomain'])):
+                raise ValueError('Cloudflare returned an invalid website project. Try uploading again or contact your admin.')
+            return result['subdomain']
+        except httpx.HTTPError:
+            raise ValueError('Cloudflare project setup could not be reached. Try uploading again; the same project will be reused.') from None
 
     def _project(self, site_key: str) -> str:
         if not SITE_KEY_RE.fullmatch(site_key):
@@ -121,7 +165,8 @@ class CloudflarePagesHosting(HostingProvider):
 
     def preview_url(self, site_key: str) -> str:
         try:
-            return f"https://{self._project(site_key)}.pages.dev"
+            project = self._project(site_key)
+            return self.project_urls.get(site_key, f"https://{project}.pages.dev")
         except ValueError:
             return ""
 
@@ -186,8 +231,8 @@ class CloudflarePagesHosting(HostingProvider):
 def external_providers_from_env() -> dict[str, HostingProvider]:
     account_id = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
     api_token = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
-    raw_projects = os.getenv("CLOUDFLARE_PROJECTS_JSON", "").strip()
-    if not (account_id and api_token and raw_projects):
+    raw_projects = os.getenv("CLOUDFLARE_PROJECTS_JSON", "").strip() or '{}'
+    if not (account_id and api_token):
         return {}
     try:
         projects = json.loads(raw_projects)

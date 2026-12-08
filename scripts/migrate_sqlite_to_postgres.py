@@ -18,6 +18,7 @@ TABLE_COLUMNS = {
     "sessions": ("token_hash", "user_id", "expires_at"),
     "bookings": ("id", "site_id", "name", "email", "phone", "date", "time", "guests", "note", "status", "created_at"),
     "deploy_targets": ("site_id", "host", "ssh_user", "host_key", "configured_domain", "status", "last_release", "last_error", "last_deployed_at"),
+    "cloudflare_projects": ("site_id", "account_id", "project_name", "subdomain"),
 }
 
 

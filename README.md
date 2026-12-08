@@ -73,16 +73,18 @@ The admin chooses one **Hosting provider** per client. Existing clients and API 
 
 ### Cloudflare Pages setup
 
-1. Create a **Direct Upload** Pages project for each Cloudflare client. Set its production branch to `main`. The project name is the deployment target; for example, client slug `kopi` can map to project `sitegenie-kopi`.
+1. The first **Generate & upload website** automatically creates a separate **Direct Upload** Pages project for each Cloudflare client, with production branch `main`. The unique project name and actual Pages hostname are saved in the database and reused after later uploads, failed uploads, and server restarts. A reserved name lets interrupted project creation recover without creating a second destination.
 2. Install the Wrangler CLI on the publishing server and make `wrangler` available on `PATH` (or set `WRANGLER_BIN` to its executable path).
-3. Set `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with Cloudflare Pages Write permission as server secrets. Do not put the token in the client form or repository.
-4. Set `CLOUDFLARE_PROJECTS_JSON` to a JSON object mapping PageArc slugs to existing Pages project names, for example `{"kopi":"sitegenie-kopi"}`. Restart PageArc after changing these settings.
+3. Set `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with Cloudflare Pages Edit permission as server secrets. Do not put the token in the client form or repository. Restart PageArc after changing these settings.
+4. `CLOUDFLARE_PROJECTS_JSON` is optional. Existing entries such as `{"kopi":"sitegenie-kopi"}` keep using those projects; clients without an entry are provisioned automatically. Database assignments are scoped to the Cloudflare account. Back up the database to preserve them.
 5. Publish the client site. The admin list and client publish status show the Pages test URL after a successful upload. Check the actual Pages URL before connecting a client domain.
 6. For a client domain on either plan, enter the `www` address in the builder and point its CNAME to the Pages hostname shown there. The admin selects **Approve & activate**; PageArc attaches the domain through the Pages API and checks its validation status. Share the custom domain only after the status becomes active.
 
 Cloudflare sites with booking or appointment enquiries must have a WhatsApp number before publishing. The exported form opens a prefilled, unsent WhatsApp message and makes no request to PageArc. The visitor must tap **Send**; the business confirms the enquiry in WhatsApp.
 
-If Cloudflare configuration or the project mapping is missing, publishing builds a downloadable release and a PageArc review link, then reports the external deployment as failed. An upload error does not overwrite the previous Pages deployment. The `pages.dev` hostname is inferred from the project name; if Cloudflare assigns a different hostname, confirm the exact hostname in Cloudflare before editing DNS.
+If Cloudflare credentials, project permissions, account capacity, or Wrangler are unavailable, publishing builds a downloadable release and a PageArc review link, then reports the external deployment as failed. Retry **Generate & upload website** after the admin resolves the problem. An upload error does not overwrite the previous Pages deployment. Automatically created projects use the actual `pages.dev` hostname returned by Cloudflare for website links and DNS instructions. Explicit legacy mappings continue to infer their hostname from the configured project name.
+
+Local demo mode (`SITEGENIE_LOCAL_DEMO=1`) still simulates uploads and creates no Cloudflare projects. Local tests cover real integration behavior with mocked Cloudflare and Wrangler calls. To use the real integration locally, configure credentials and Wrangler and run with `SITEGENIE_LOCAL_DEMO=0`.
 
 For legacy PageArc clients, `HOSTING_PROVIDER` continues to choose the server's local publishing path:
 

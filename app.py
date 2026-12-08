@@ -30,7 +30,8 @@ from postgres_db import PostgresConnection, initialize_postgres, resolve_databas
 
 
 ROOT = Path(__file__).parent
-from hosting import CloudflarePagesHosting, DemoHosting, UnconfiguredHosting, external_providers_from_env, provider_from_env
+from hosting import CloudflarePagesHosting, DemoHosting, DeployResult, UnconfiguredHosting, external_providers_from_env, provider_from_env
+from cloudflare_projects import CloudflareProjectStore, initialize_cloudflare_projects
 from site_export import export_site
 from domain_setup import normalize_domain, dns_record, dns_answers, cname_matches
 from template_packs import DEFAULT_TEMPLATE_KEY, FNB_DEFAULTS, TEMPLATE_STEPS, get_template_pack, public_template_list
@@ -369,6 +370,7 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
             deploy_columns = {row["name"] for row in con.execute("PRAGMA table_info(deploy_targets)")}
             if "configured_domain" not in deploy_columns:
                 con.execute("ALTER TABLE deploy_targets ADD COLUMN configured_domain TEXT NOT NULL DEFAULT ''")
+        initialize_cloudflare_projects(con)
         demo_mode = os.getenv("TABLEFRONT_DEMO_ACCOUNTS") == "1"
         admin_email = os.getenv("ADMIN_EMAIL", "admin@local.test").strip().lower()
         admin_password = os.getenv("ADMIN_PASSWORD")
@@ -388,6 +390,7 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
     app = FastAPI(title="PageArc")
     app.state.hosting = provider_from_env()
     app.state.external_hosting = external_providers_from_env()
+    cloudflare_projects = CloudflareProjectStore(connect)
 
     def hosting_for_site(site):
         if local_demo:
@@ -395,7 +398,10 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
         choice = site["hosting_provider"]
         if choice == "sitegenie":
             return app.state.hosting
-        return app.state.external_hosting.get(choice) or UnconfiguredHosting(choice, {"cloudflare": "Cloudflare", "hostinger": "Hostinger"}[choice])
+        provider = app.state.external_hosting.get(choice) or UnconfiguredHosting(choice, {"cloudflare": "Cloudflare", "hostinger": "Hostinger"}[choice])
+        if isinstance(provider, CloudflarePagesHosting):
+            return cloudflare_projects.provider_for(site, provider)
+        return provider
     app.mount("/static", StaticFiles(directory=str(ROOT / "static")), name="static")
 
     def current_user(request):
@@ -1062,7 +1068,13 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
                         result = None
                         if hosting.uploads:
                             write_publish_status(site_id, state="uploading", step="sending", error="")
-                            result = hosting.deploy(row["slug"], latest_release(site_id))
+                            try:
+                                if isinstance(hosting, CloudflarePagesHosting):
+                                    with deployment_lock(site_id):
+                                        hosting = cloudflare_projects.ensure(row, hosting)
+                                result = hosting.deploy(row["slug"], latest_release(site_id))
+                            except ValueError as error:
+                                result = DeployResult(False, str(error)[:300])
                         if result is not None and not result.ok:
                             final = {"state": "failed", "step": "sending", "error": result.error}
                         else:
@@ -1270,12 +1282,21 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
     async def upload(request: Request, file: UploadFile = File(...)):
         user = require(request, "client")
         data = await file.read(5_000_001)
-        signatures = {".png": (b"\x89PNG\r\n\x1a\n",), ".jpg": (b"\xff\xd8\xff",), ".jpeg": (b"\xff\xd8\xff",), ".webp": (b"RIFF",)}
+        if len(data) > 5_000_000:
+            raise HTTPException(400, "Image is too large. Upload an image up to 5 MB.")
         suffix = Path(file.filename or "").suffix.lower()
-        if len(data) > 5_000_000 or suffix not in signatures or not any(data.startswith(s) for s in signatures[suffix]):
-            raise HTTPException(400, "Upload a PNG, JPG, or WebP image under 5 MB")
-        if suffix == ".webp" and data[8:12] != b"WEBP":
-            raise HTTPException(400, "Invalid WebP")
+        if suffix not in (".png", ".jpg", ".jpeg", ".webp"):
+            raise HTTPException(400, "Unsupported file type. Choose a PNG, JPG, or WebP image.")
+        # Downloaded images may have a different extension from their actual
+        # format. Store them under the detected format so browsers serve them correctly.
+        if data.startswith(b"\x89PNG\r\n\x1a\n"):
+            suffix = ".png"
+        elif data.startswith(b"\xff\xd8\xff"):
+            suffix = suffix if suffix in (".jpg", ".jpeg") else ".jpg"
+        elif data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+            suffix = ".webp"
+        else:
+            raise HTTPException(400, "File is not a supported image. Choose a PNG, JPG, or WebP image.")
         folder = upload_dir / str(user["site_id"])
         folder.mkdir(exist_ok=True)
         name = f"{uuid.uuid4().hex}{suffix}"
@@ -1343,7 +1364,9 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
         path = upload_dir / str(site_id) / filename
         if not path.is_file():
             raise HTTPException(404, "Upload not found")
-        return FileResponse(path)
+        media_types = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                       ".webp": "image/webp", ".mp4": "video/mp4", ".webm": "video/webm"}
+        return FileResponse(path, media_type=media_types[path.suffix])
 
     @app.get("/api/client/bookings")
     def list_bookings(request: Request):
