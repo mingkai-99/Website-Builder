@@ -30,7 +30,8 @@ from postgres_db import PostgresConnection, initialize_postgres, resolve_databas
 
 
 ROOT = Path(__file__).parent
-from hosting import CloudflarePagesHosting, DemoHosting, UnconfiguredHosting, external_providers_from_env, provider_from_env
+from hosting import CloudflarePagesHosting, DemoHosting, DeployResult, UnconfiguredHosting, external_providers_from_env, provider_from_env
+from cloudflare_projects import CloudflareProjectStore, initialize_cloudflare_projects
 from site_export import export_site
 from domain_setup import normalize_domain, dns_record, dns_answers, cname_matches
 from template_packs import DEFAULT_TEMPLATE_KEY, FNB_DEFAULTS, TEMPLATE_STEPS, get_template_pack, public_template_list
@@ -369,6 +370,7 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
             deploy_columns = {row["name"] for row in con.execute("PRAGMA table_info(deploy_targets)")}
             if "configured_domain" not in deploy_columns:
                 con.execute("ALTER TABLE deploy_targets ADD COLUMN configured_domain TEXT NOT NULL DEFAULT ''")
+        initialize_cloudflare_projects(con)
         demo_mode = os.getenv("TABLEFRONT_DEMO_ACCOUNTS") == "1"
         admin_email = os.getenv("ADMIN_EMAIL", "admin@local.test").strip().lower()
         admin_password = os.getenv("ADMIN_PASSWORD")
@@ -388,6 +390,7 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
     app = FastAPI(title="PageArc")
     app.state.hosting = provider_from_env()
     app.state.external_hosting = external_providers_from_env()
+    cloudflare_projects = CloudflareProjectStore(connect)
 
     def hosting_for_site(site):
         if local_demo:
@@ -395,7 +398,10 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
         choice = site["hosting_provider"]
         if choice == "sitegenie":
             return app.state.hosting
-        return app.state.external_hosting.get(choice) or UnconfiguredHosting(choice, {"cloudflare": "Cloudflare", "hostinger": "Hostinger"}[choice])
+        provider = app.state.external_hosting.get(choice) or UnconfiguredHosting(choice, {"cloudflare": "Cloudflare", "hostinger": "Hostinger"}[choice])
+        if isinstance(provider, CloudflarePagesHosting):
+            return cloudflare_projects.provider_for(site, provider)
+        return provider
     app.mount("/static", StaticFiles(directory=str(ROOT / "static")), name="static")
 
     def current_user(request):
@@ -1062,7 +1068,13 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
                         result = None
                         if hosting.uploads:
                             write_publish_status(site_id, state="uploading", step="sending", error="")
-                            result = hosting.deploy(row["slug"], latest_release(site_id))
+                            try:
+                                if isinstance(hosting, CloudflarePagesHosting):
+                                    with deployment_lock(site_id):
+                                        hosting = cloudflare_projects.ensure(row, hosting)
+                                result = hosting.deploy(row["slug"], latest_release(site_id))
+                            except ValueError as error:
+                                result = DeployResult(False, str(error)[:300])
                         if result is not None and not result.ok:
                             final = {"state": "failed", "step": "sending", "error": result.error}
                         else:
