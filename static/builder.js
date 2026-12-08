@@ -678,7 +678,7 @@ for(const key of ['logo','hero']){
 }
 $('page-background-file').onchange=async e=>{if(!e.target.files.length)return;try{site.background_image_url=await upload(e.target.files[0]);site.page_background_mode='picture';revealThemePreview('background_color');renderStyle();message('Page background uploaded. Select Save to keep this change.');queuePreview();}catch(error){message(error.message,false);}};
 $('remove-page-background-image').onclick=()=>{site.background_image_url='';site.page_background_mode='color';$('page-background-file').value='';revealThemePreview('background_color');renderStyle();queuePreview();};
-$('about-image-file').onchange=async event=>{if(!event.target.files.length)return;try{site.about.image_url=await upload(event.target.files[0]);renderInfoImage('about',site.about.image_url);queuePreview();}catch(error){message(error.message,false);}};
+$('about-image-file').onchange=async event=>{if(!event.target.files.length)return;try{const url=await upload(event.target.files[0]);site.about.image_url=url;renderInfoImage('about',url);queuePreview();}catch(error){message(error.message,false);}};
 $('remove-about-image').onclick=()=>{site.about.image_url='';$('about-image-file').value='';renderInfoImage('about','');queuePreview();};
 $('add-menu').onclick=()=>openDishDialog();
 document.querySelectorAll('[name="menu-source"]').forEach(input=>input.onchange=()=>{site.menu_source=input.value;site.menu_source_selected=true;site.template_progress.menu=false;if(input.value==='upload'&&site.menu_style==='category')site.menu_style=site.menu_orientation==='landscape'?'single':'flip';if(input.value==='items'&&['flip','single'].includes(site.menu_style))site.menu_style='list';renderMenuPages();renderStyle();queuePreview();});
