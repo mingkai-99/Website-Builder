@@ -1,0 +1,87 @@
+/* Website Template (Stitch reference), adapted to the PageArc theme. */
+.template-completion-summary{display:none}
+#template-preview-choice{display:none}
+body.builder-template-step .builder-shell{margin-top:28px;margin-bottom:100px}
+body.builder-template-step .builder-layout{grid-template-columns:210px minmax(0,1fr);gap:28px;align-items:start}
+body.builder-template-step .builder-main{min-width:0}
+body.builder-template-step .builder-sidebar{top:24px;padding:20px 14px;border-radius:16px;box-shadow:none}
+body.builder-template-step .builder-sidebar h2{font-family:'Playfair Display',Georgia,serif;font-size:20px;line-height:1.35;margin:0 8px 18px}
+body.builder-template-step .builder-sidebar button{min-height:48px;padding:12px 10px;line-height:1.45}
+body.builder-template-step .builder-sidebar button.active{background:#f4e9dc;color:var(--accent-dark)}
+body.builder-template-step .page-heading{margin-bottom:24px}
+body.builder-template-step .page-heading h1{font-size:clamp(30px,3.2vw,42px);line-height:1.2;margin-bottom:10px}
+body.builder-template-step .page-heading .eyebrow{margin-bottom:7px}
+body.builder-template-step .page-heading .muted{font-size:15px;line-height:1.6}
+body.builder-template-step .steps{display:flex;flex-wrap:wrap;gap:8px;overflow:visible;margin-bottom:12px;padding-bottom:0}
+body.builder-template-step .steps button{display:inline-flex;align-items:center;justify-content:center;flex:none;gap:7px;min-height:39px;padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:var(--white);color:var(--ink);font-size:12px;line-height:1.35;white-space:normal;transition:background 120ms ease-out,border-color 120ms ease-out}
+body.builder-template-step .steps button:hover{border-color:#c9ae99;background:#faf4ed}
+body.builder-template-step .steps button.active{border-color:var(--accent);background:var(--accent);color:var(--white)}
+body.builder-template-step .steps .required-tag{margin-left:1px;padding:2px 5px;border:1px solid #ead5ad;background:#fbefdb;color:#84531c;font-size:9px;letter-spacing:.03em}
+body.builder-template-step .steps button.active .required-tag{border-color:#f2dab6;background:#fff6e9;color:#744329}
+body.builder-template-step .steps .required-tag[data-requirement="enabled"]{border-color:#edbdb7;background:#fce9e6;color:#9d3026}
+body.builder-template-step .steps button.active .required-tag[data-requirement="enabled"]{border-color:#ffd9d2;background:#fff0ed;color:#9d3026}
+body.builder-template-step .template-completion-summary{display:flex;flex-wrap:wrap;justify-content:space-between;gap:7px 12px;margin:0 0 26px;font-size:11px;color:var(--muted)}
+body.builder-template-step #template-completion-label{font-weight:700;color:var(--accent-dark)}
+body.builder-template-step #template-completion{flex-basis:100%;height:5px;border-radius:99px;overflow:hidden;background:#eae2d7}
+body.builder-template-step #template-completion-fill{display:block;width:0;height:100%;border-radius:inherit;background:var(--accent);transition:width 180ms ease-out}
+body.builder-template-step .builder-workspace{grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:24px;align-items:start}
+body.builder-template-step .builder-editor{min-width:0;padding-right:8px;scroll-padding-top:16px;scroll-padding-bottom:24px;padding-bottom:28px}
+body.builder-template-step .builder-editor .section-head{align-items:flex-start;margin-bottom:18px}
+body.builder-template-step .builder-editor .section-head h2{font-size:25px;line-height:1.25;margin-bottom:8px}
+body.builder-template-step .builder-editor .section-head .muted{font-size:13px;line-height:1.65}
+/* One option-card design (from the Header card) for every template choice. */
+body.builder-template-step .builder-editor .template-choice-card:not([data-theme]){position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:10px;row-gap:7px;align-content:start;align-items:center;width:100%;min-width:0;height:auto;min-height:0;overflow:visible;text-align:left;padding:16px;border:1px solid var(--line);border-radius:16px;background:var(--white);color:var(--ink);box-shadow:none;transition:border-color 120ms ease-out,background 120ms ease-out}
+body.builder-template-step .builder-editor .template-choice-card:not([data-theme]):hover{border-color:#c9ae99;background:#fffdf9}
+body.builder-template-step .builder-editor .template-choice-card:not([data-theme]).active{border:2px solid var(--accent);padding:15px;background:var(--white);box-shadow:0 0 0 2px #965b390b}
+body.builder-template-step .builder-editor .template-choice-card:not([data-theme])>:is(picture,.theme-sample,.hero-sample,.hero-layout-drawing,img){grid-column:1/-1;grid-row:1;display:block;width:100%;height:120px;min-height:120px;flex:none;margin:0;padding:0;border-radius:10px;background:#f4f0e8;overflow:hidden}
+body.builder-template-step .builder-editor .template-choice-card:not([data-theme])>:is(.theme-sample,.hero-sample,.hero-layout-drawing){border:1px solid var(--line)}
+body.builder-template-step .builder-editor .template-choice-card:not([data-theme])>:is(picture,img){border:0}
+body.builder-template-step .builder-editor .template-choice-card:not([data-theme]) picture img{display:block;width:100%;height:100%;min-height:0;padding:0;border:0;border-radius:6px;object-fit:contain;object-position:center}
+body.builder-template-step .builder-editor .template-choice-card:not([data-theme])>:is(.theme-sample,.hero-sample){background-color:var(--sample-bg,#f4f0e8)}
+body.builder-template-step .builder-editor .template-choice-card:not([data-theme])>.hero-sample-full{background:linear-gradient(90deg,#1c1714c4,#1c171414),url('/static/image-placeholder.svg') center/cover}
+body.builder-template-step .builder-editor .template-choice-card:not([data-theme])>.hero-sample-split{background:linear-gradient(90deg,#f6eee1 0 50%,transparent 50%),url('/static/image-placeholder.svg') center/cover}
+body.builder-template-step .builder-editor .template-choice-card:not([data-theme])>.hero-sample-type{background:#45352b}
+body.builder-template-step .builder-editor .template-choice-card:not([data-theme])>.theme-sample{display:grid}
+body.builder-template-step .builder-editor .template-choice-card:not([data-theme])>strong{grid-column:1;grid-row:2;align-self:center;display:block;max-width:100%;padding:0;font:700 16px/1.45 'DM Sans',Arial,sans-serif;color:var(--ink)}
+body.builder-template-step .builder-editor .template-choice-card:not([data-theme])>span:not(.theme-sample):not(.hero-sample):not(.hero-layout-drawing){grid-column:1/-1;grid-row:3;padding:0;font-size:12px;font-weight:400;line-height:1.65;color:var(--muted)}
+body.builder-template-step .template-choice-card:not([data-theme]) .template-selection-badge{position:static;grid-column:2;grid-row:2;justify-self:end;align-self:center;display:inline-flex;align-items:center;gap:4px;margin:0;padding:2px 7px;border:0;border-radius:99px;background:#eaf3ed;color:#286345;font-size:10px;font-weight:700;font-style:normal;line-height:1.4;white-space:nowrap;pointer-events:none}
+body.builder-template-step .template-selection-badge[hidden]{display:none!important}
+body.builder-template-step .builder-editor :is(.header-grid,.hero-layout-grid,.visual-choice-grid,.style-grid,.location-style-grid,.footer-style-grid,.feature-style-grid){display:grid;grid-template-columns:1fr;grid-template-rows:none;height:auto;gap:16px}
+/* Theme cards keep their original design. */
+body.builder-template-step .builder-editor .template-choice-card[data-theme]{position:relative;display:flex;flex-direction:column;align-items:stretch;gap:7px;width:100%;min-width:0;text-align:left;padding:16px;border:1px solid var(--line);border-radius:16px;background:var(--white);box-shadow:none;transition:border-color 120ms ease-out,background 120ms ease-out}
+body.builder-template-step .builder-editor .template-choice-card[data-theme]:hover{border-color:#c9ae99;background:#fffdf9}
+body.builder-template-step .builder-editor .template-choice-card[data-theme].active{border:2px solid var(--accent);padding:15px;background:var(--white);box-shadow:0 0 0 2px #965b390b}
+body.builder-template-step .builder-editor .template-choice-card[data-theme] strong{display:block;max-width:100%;padding:0;font:700 16px/1.45 'DM Sans',Arial,sans-serif;color:var(--ink)}
+body.builder-template-step .builder-editor .template-choice-card[data-theme]>span:not(.theme-sample){padding:0;font-size:12px;font-weight:400;line-height:1.65;color:var(--muted)}
+body.builder-template-step .template-choice-card[data-theme] .theme-sample{height:80px;min-height:80px;margin-bottom:5px;border-radius:10px}
+body.builder-template-step .template-choice-card[data-theme] .template-selection-badge{position:absolute;top:23px;right:23px;display:inline-flex;align-items:center;gap:4px;padding:4px 8px;border:1px solid #c7dfd0;border-radius:99px;background:#eaf3ed;color:#286345;font-size:10px;font-weight:700;font-style:normal;line-height:1.45;pointer-events:none}
+/* Expanded settings: one design for every option group that opens under a card. */
+body.builder-template-step .builder-editor .inline-option-settings{grid-column:1/-1;margin:0 0 4px 12px;padding:18px;border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:0 12px 12px 0;background:#f7f1e9;box-shadow:none}
+body.builder-template-step .builder-editor .inline-option-settings :is(h3,legend){margin:0 0 12px;padding:0;font:700 14px/1.4 'DM Sans',Arial,sans-serif;color:var(--ink)}
+body.builder-template-step .builder-editor .inline-option-settings :is(label,.check){font-size:13px;line-height:1.5}
+body.builder-template-step .builder-editor .inline-option-settings :is(input:not([type=radio]):not([type=checkbox]),select,textarea){border:1px solid var(--line);border-radius:8px;background:var(--white)}
+/* Custom theme settings use the shared expanded-settings design. */
+body.builder-template-step .builder-editor #panel-theme #custom-color-controls{grid-column:1/-1;margin:0 0 4px 12px;padding:18px;gap:14px;border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:0 12px 12px 0;background:#f7f1e9;box-shadow:none}
+body.builder-template-step #custom-color-controls .custom-theme-group{gap:9px;padding:0;border:0;border-radius:0;background:transparent}
+body.builder-template-step #custom-color-controls .custom-theme-group+.custom-theme-group:not([hidden]){margin-top:10px}
+body.builder-template-step #custom-color-controls .custom-theme-group legend{margin:0 0 10px;padding:0;font:700 14px/1.4 'DM Sans',Arial,sans-serif;color:var(--ink)}
+body.builder-template-step #custom-color-controls :is(label,.check){font-size:13px}
+body.builder-template-step #custom-color-controls :is(input[type=text],input[type=file],select){border:1px solid var(--line);border-radius:8px;background:var(--white)}
+body.builder-template-step :is(.navigation-settings,.custom-theme-group,.menu-layout-settings) label{line-height:1.5}
+body.builder-template-step .builder-preview{min-width:0;padding:20px;border:1px solid var(--line);border-radius:16px;background:var(--white);box-shadow:none}
+body.builder-template-step .builder-preview .section-head{align-items:flex-start;gap:12px;margin-bottom:14px}
+body.builder-template-step .builder-preview h2{font-size:24px;line-height:1.25;margin-bottom:6px}
+body.builder-template-step #preview-description{font-size:12px;line-height:1.65;margin-bottom:0}
+body.builder-template-step .preview-device{display:inline-flex;align-items:center;gap:4px;padding:4px;border:1px solid var(--line);border-radius:9px;background:var(--paper);margin:0 0 12px}
+body.builder-template-step .preview-device .secondary{min-height:32px;padding:6px 12px;border:0;border-radius:6px;background:transparent;font-size:11px;color:var(--muted)}
+body.builder-template-step .preview-device .secondary.active{background:var(--accent);color:var(--white)}
+body.builder-template-step .template-preview-meta{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;margin-bottom:12px}
+body.builder-template-step #preview-status{margin:0;font-size:11px;line-height:1.5;color:var(--green)}
+body.builder-template-step #template-preview-choice{display:inline;max-width:100%;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);overflow-wrap:anywhere}
+body.builder-template-step .preview-frame-wrap{border:1px solid var(--line);border-radius:12px;background:#f0eae2}
+body.builder-template-step :is(button,a):focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+@media(min-width:1101px){body.builder-template-step .builder-preview{position:sticky;top:20px}body.builder-template-step .builder-editor{height:var(--preview-panel-height,max(350px,calc(100dvh - 325px)));overflow-y:auto;overscroll-behavior:contain}}
+@media(max-width:1100px){body.builder-template-step .builder-layout{grid-template-columns:180px minmax(0,1fr);gap:20px}body.builder-template-step .builder-workspace{grid-template-columns:1fr}body.builder-template-step .builder-editor{height:auto;overflow:visible;padding-right:0}body.builder-template-step .builder-preview{position:static}body.builder-template-step .preview-frame-wrap{height:580px}}
+@media(max-width:760px){body.builder-template-step .builder-layout{grid-template-columns:1fr;gap:24px}body.builder-template-step .builder-sidebar{position:static;padding:18px 14px}body.builder-template-step .builder-sidebar nav{grid-template-columns:repeat(3,minmax(0,1fr))}body.builder-template-step .builder-sidebar button{font-size:12px;padding:10px 8px;gap:7px}body.builder-template-step .steps button{flex:1 1 calc(33.333% - 8px);font-size:11px;padding:8px}body.builder-template-step .builder-sidebar h2{font-size:19px;margin-bottom:12px}}
+@media(max-width:480px){body.builder-template-step .builder-shell{width:calc(100% - 28px);margin-top:20px}body.builder-template-step .builder-sidebar nav{grid-template-columns:1fr}body.builder-template-step .steps button{flex-basis:calc(50% - 8px)}body.builder-template-step .builder-preview{padding:16px}body.builder-template-step .template-completion-summary>span:last-of-type{display:none}body.builder-template-step .preview-frame-wrap{height:480px}}
+@media(prefers-reduced-motion:reduce){body.builder-template-step :is(.steps button,.template-choice-card,#template-completion-fill){transition:none}html:has(body.builder-template-step){scroll-behavior:auto}}

@@ -25,12 +25,14 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 import psycopg
+import httpx
 from postgres_db import PostgresConnection, initialize_postgres, resolve_database_url
 
 
 ROOT = Path(__file__).parent
-from hosting import CloudflarePagesHosting, UnconfiguredHosting, external_providers_from_env, provider_from_env
+from hosting import CloudflarePagesHosting, DemoHosting, UnconfiguredHosting, external_providers_from_env, provider_from_env
 from site_export import export_site
+from domain_setup import normalize_domain, dns_record, dns_answers, cname_matches
 from template_packs import DEFAULT_TEMPLATE_KEY, FNB_DEFAULTS, TEMPLATE_STEPS, get_template_pack, public_template_list
 
 TEMPLATES = Jinja2Templates(directory=str(ROOT / "templates"))
@@ -299,6 +301,7 @@ def check_password(password, stored):
 
 
 def create_app(db_path=None, upload_dir=None, database_url=None):
+    local_demo = os.getenv("SITEGENIE_LOCAL_DEMO") == "1"
     database_url = database_url or (resolve_database_url() if db_path is None else None)
     db_path = Path(db_path or os.getenv("DB_PATH", ROOT / "data" / "site.db"))
     upload_dir = Path(upload_dir or os.getenv("UPLOAD_DIR", ROOT / "data" / "uploads"))
@@ -387,6 +390,8 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
     app.state.external_hosting = external_providers_from_env()
 
     def hosting_for_site(site):
+        if local_demo:
+            return DemoHosting()
         choice = site["hosting_provider"]
         if choice == "sitegenie":
             return app.state.hosting
@@ -469,7 +474,10 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
         payload = complete_disabled_template_sections({"id": row["id"], "name": stored.get("business_name") or row["name"], "slug": row["slug"], "plan": row["plan"], "template": pack["key"], "hosting_provider": row["hosting_provider"],
                 "published": bool(row["published"]), "domain_active": bool(row["domain_active"] and stored.get("custom_domain", "") == (row["custom_domain"] or "")),
                 **pack["defaults"], **stored, "menu_flip_effect": "page", "category_view": "tabs"})
-        return apply_completion_flags(payload, stored, row)
+        payload = apply_completion_flags(payload, stored, row)
+        if local_demo:
+            payload["hosting_provider"] = "cloudflare"
+        return payload
 
     def uses_video(content):
         about = content.get("about") if isinstance(content.get("about"), dict) else {}
@@ -593,15 +601,27 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
     def activate_domain(site_id: int, request: Request):
         require(request, "admin")
         site = activation_site(site_id)
+        if local_demo:
+            progress = domain_setup_state(site_id)
+            if not progress["domain"] or progress["upload_state"] != "live" or progress["published_domain"] != progress["domain"]:
+                raise HTTPException(409, "Save an address and finish the demo upload first.")
+            progress["connection"] = {"state": "connected", "message": "Demo: admin connection completed. No hosting service was contacted.", "checked_at": now_text()}
+            save_domain_setup(site_id, progress)
+            return {"state": "queued", "domain": progress["domain"]}
         if site["hosting_provider"] == "cloudflare":
             if not site["published"] or not site["custom_domain"] or not DOMAIN_RE.fullmatch(site["custom_domain"]):
                 raise HTTPException(409, "Save a valid custom domain and publish before activation")
             if read_publish_status(site_id).get("state") != "live":
                 raise HTTPException(409, "Publish the website to Cloudflare before activating its domain")
+            if json.loads(get_site(site_id)["content"]).get("custom_domain", "") != site["custom_domain"]:
+                raise HTTPException(409, "The saved address changed. Publish it before connecting the domain.")
             hosting = hosting_for_site(site)
             if not isinstance(hosting, CloudflarePagesHosting):
                 raise HTTPException(503, "Cloudflare publishing is not configured")
             result = hosting.attach_domain(site["slug"], site["custom_domain"])
+            progress = domain_setup_state(site_id)
+            progress["connection"] = {"state": "connected" if result.ok else "failed", "message": "Domain registered. The client can now add DNS and check HTTPS." if result.ok else result.error, "checked_at": now_text()}
+            save_domain_setup(site_id, progress)
             if not result.ok:
                 raise HTTPException(503, result.error)
             return {"state": "queued", "domain": site["custom_domain"]}
@@ -651,6 +671,9 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
     def domain_activation_status(site_id: int, request: Request):
         require(request, "admin")
         site = activation_site(site_id)
+        if local_demo:
+            progress = domain_setup_state(site_id)
+            return {"state": "active" if progress["https"]["state"] == "ready" else "checking_dns" if progress["connection"]["state"] == "connected" else "not_started", "domain": progress["domain"], "demo": True}
         if site["hosting_provider"] == "cloudflare":
             hosting = hosting_for_site(site)
             if not isinstance(hosting, CloudflarePagesHosting):
@@ -759,7 +782,7 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
             cname_target = hosting.preview_url(site["slug"]).removeprefix("https://")
         if not DOMAIN_RE.fullmatch(cname_target):
             cname_target = ""
-        response = TEMPLATES.TemplateResponse(request, pack["builder_template"], {"social_platforms": SOCIAL_PLATFORMS, "plan": site["plan"], "hosting_provider": site["hosting_provider"], "dns_ipv4": dns_ipv4, "cname_target": cname_target, "industry": pack})
+        response = TEMPLATES.TemplateResponse(request, pack["builder_template"], {"social_platforms": SOCIAL_PLATFORMS, "plan": site["plan"], "hosting_provider": "cloudflare" if local_demo else site["hosting_provider"], "local_demo": local_demo, "dns_ipv4": dns_ipv4, "cname_target": cname_target, "industry": pack})
         response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -916,9 +939,10 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
                     raise HTTPException(400, "Invalid image URL")
                 if key == "locations" and (not isinstance(item.get("image_url", ""), str) or (item.get("image_url") and not item["image_url"].startswith("/uploads/"))):
                     raise HTTPException(400, "Invalid image URL")
-        domain = str(content["custom_domain"]).strip().lower()
-        if domain and not DOMAIN_RE.fullmatch(domain):
-            raise HTTPException(400, "Invalid domain")
+        try:
+            domain = normalize_domain(content["custom_domain"])
+        except ValueError as error:
+            raise HTTPException(400, str(error))
         content["custom_domain"] = domain
         with connect() as con:
             con.execute("UPDATE sites SET content=? WHERE id=?", (json.dumps(content), user["site_id"]))
@@ -978,7 +1002,7 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
         return Response(content=content, media_type="application/zip", headers={"Cache-Control": "no-store",
             "Content-Disposition": f'attachment; filename="{filename}-website.zip"'})
 
-    status_lock = threading.Lock()
+    status_lock = threading.RLock()
     publish_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="publish")
     running_jobs = set()
     rerun_jobs = set()
@@ -988,7 +1012,11 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
 
     def read_publish_status(site_id):
         try:
-            return json.loads(publish_status_path(site_id).read_text(encoding="utf-8"))
+            with status_lock:
+                data = json.loads(publish_status_path(site_id).read_text(encoding="utf-8"))
+            if bool(data.get("demo", False)) != local_demo:
+                return {"state": "idle", "error": "Publishing mode changed. Upload again in the current mode."}
+            return data
         except (OSError, ValueError):
             return {"state": "idle"}
 
@@ -996,6 +1024,7 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
         with status_lock:
             data = read_publish_status(site_id)
             data.update(changes)
+            data["demo"] = local_demo
             path = publish_status_path(site_id)
             path.parent.mkdir(parents=True, exist_ok=True)
             temporary = path.with_name(f".status-{secrets.token_hex(4)}.tmp")
@@ -1008,7 +1037,7 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
         hosting = hosting_for_site(get_site(site_id))
         return {"state": data.get("state", "idle"), "step": data.get("step", ""), "error": data.get("error", ""),
                 "live_at": data.get("live_at"), "host": hosting.label, "uploads": hosting.uploads,
-                "hosting_url": hosting.preview_url(get_site(site_id)["slug"])}
+                "hosting_url": hosting.preview_url(get_site(site_id)["slug"]), "demo": local_demo}
 
     def now_text():
         return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -1062,6 +1091,140 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
     def client_publish_status(request: Request):
         user = require(request, "client")
         return public_publish_status(user["site_id"])
+
+    def domain_setup_path(site_id):
+        return release_dir / str(site_id) / "domain-setup.json"
+
+    def domain_setup_state(site_id):
+        row = get_site(site_id)
+        domain = json.loads(row["content"]).get("custom_domain", "")
+        try:
+            with status_lock:
+                data = json.loads(domain_setup_path(site_id).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}
+        if data.get("domain") != domain or bool(data.get("demo", False)) != local_demo:
+            data = {"domain": domain}
+        for step in ("connection", "dns", "https"):
+            data.setdefault(step, {"state": "not_started", "message": ""})
+        provider = hosting_for_site(row)
+        cloud = local_demo or row["hosting_provider"] == "cloudflare"
+        target = f"demo-{row['slug']}.pages.dev" if local_demo else provider.preview_url(row["slug"]).removeprefix("https://") if cloud else os.getenv("SITEGENIE_PUBLIC_IPV4", "").strip()
+        if data.get("target", target) != target:
+            data = {"domain": domain, **{step: {"state": "not_started", "message": "Hosting target changed. Check this step again."} for step in ("connection", "dns", "https")}}
+        data["provider"] = "cloudflare" if local_demo else row["hosting_provider"]
+        data["demo"] = local_demo
+        data["target"] = target
+        data["published_domain"] = row["custom_domain"] or ""
+        data["published"] = bool(row["published"])
+        data["upload_state"] = read_publish_status(site_id).get("state", "idle")
+        data.setdefault("record", {"type": "CNAME" if cloud else "A", "name": domain, "host": domain,
+                                   "target": target, "ttl": 300, "apex": None,
+                                   "note": "For a bare domain, Cloudflare Pages requires Cloudflare nameservers in the same account as the Pages project." if cloud else "Ask your provider to use @ for the root or the subdomain label for a subdomain."})
+        if domain and row["custom_domain"] == domain and row["domain_active"]:
+            data["connection"] = {"state": "connected", "message": "Your admin has connected this domain."}
+        return data
+
+    def save_domain_setup(site_id, data):
+        with status_lock:
+            write_activation_json(domain_setup_path(site_id), data)
+        return data
+
+    @app.get("/api/client/domain")
+    def client_domain_status(request: Request):
+        user = require(request, "client")
+        return domain_setup_state(user["site_id"])
+
+    @app.put("/api/client/domain")
+    async def save_client_domain(request: Request):
+        user = require(request, "client")
+        data = await request.json()
+        if not isinstance(data, dict) or set(data) != {"domain"}:
+            raise HTTPException(400, "Enter a website address")
+        try:
+            domain = normalize_domain(data["domain"])
+        except ValueError as error:
+            raise HTTPException(400, str(error))
+        with deployment_lock(user["site_id"]):
+            row = get_site(user["site_id"])
+            content = json.loads(row["content"])
+            content["custom_domain"] = domain
+            with connect() as con:
+                con.execute("UPDATE sites SET content=? WHERE id=?", (json.dumps(content), user["site_id"]))
+            state = domain_setup_state(user["site_id"])
+            if local_demo:
+                state["record"] = {"type": "CNAME", "name": domain, "host": domain.split('.')[0] if domain.count('.') >= 2 else "@", "target": state["target"], "ttl": 300, "apex": None,
+                                   "note": "Demo DNS instructions only. Do not add these records. For a bare domain, the real Cloudflare setup requires its DNS in the Pages account."}
+            else:
+                state["record"] = dns_record(domain, state["target"], state["provider"] == "cloudflare")
+            return save_domain_setup(user["site_id"], state)
+
+    def domain_check_context(request):
+        user = require(request, "client")
+        state = domain_setup_state(user["site_id"])
+        row = get_site(user["site_id"])
+        if not state["domain"] or not state["published"] or state["upload_state"] != "live" or state["published_domain"] != state["domain"]:
+            raise HTTPException(409, "Save your address and finish publishing before checking the connection.")
+        return user, row, state
+
+    @app.post("/api/client/domain/demo-connect")
+    def demo_connect_domain(request: Request):
+        user = require(request, "client")
+        if not local_demo:
+            raise HTTPException(404, "Not found")
+        user, row, state = domain_check_context(request)
+        state["connection"] = {"state": "connected", "message": "Demo: admin connection completed. No Cloudflare request was made.", "checked_at": now_text()}
+        return save_domain_setup(user["site_id"], state)
+
+    @app.post("/api/client/domain/check-dns")
+    def check_client_dns(request: Request):
+        user, row, state = domain_check_context(request)
+        if local_demo:
+            if state["connection"]["state"] != "connected":
+                raise HTTPException(409, "Simulate the admin connection first.")
+            state["dns"] = {"state": "verified", "message": "Demo: DNS verification completed. No DNS lookup or change was made.", "checked_at": now_text()}
+            return save_domain_setup(user["site_id"], state)
+        try:
+            provider = hosting_for_site(row)
+            if state["provider"] == "cloudflare":
+                if not isinstance(provider, CloudflarePagesHosting):
+                    raise ValueError("Cloudflare is not configured. Ask your admin to configure this client's Pages project.")
+                matched = cname_matches(state["domain"], state["target"])
+                # Proxied records and zone-apex flattening hide their CNAME from public DNS.
+                if not matched:
+                    matched = provider.domain_status(row["slug"], state["domain"]) == "active"
+            else:
+                matched = any(a.get("type") == 1 and a.get("data") == state["target"] for a in dns_answers(state["domain"], "A").get("Answer", []))
+            state["dns"] = {"state": "verified" if matched else "pending", "message": "DNS points to your website." if matched else "DNS does not yet point to the expected website. Check the record below, allow time for DNS changes, then try again."}
+        except (httpx.HTTPError, ValueError) as error:
+            state["dns"] = {"state": "failed", "message": "DNS check could not finish. " + str(error)[:200]}
+        state["dns"]["checked_at"] = now_text()
+        return save_domain_setup(user["site_id"], state)
+
+    @app.post("/api/client/domain/check-https")
+    def check_client_https(request: Request):
+        user, row, state = domain_check_context(request)
+        if state["dns"]["state"] != "verified":
+            raise HTTPException(409, "Check DNS successfully before checking HTTPS.")
+        if local_demo:
+            state["https"] = {"state": "ready", "message": "Demo: secure connection is ready. No certificate was requested.", "checked_at": now_text()}
+            return save_domain_setup(user["site_id"], state)
+        provider = hosting_for_site(row)
+        if state["provider"] == "cloudflare":
+            if not isinstance(provider, CloudflarePagesHosting):
+                raise HTTPException(409, "Cloudflare publishing is not configured.")
+            raw = provider.domain_status(row["slug"], state["domain"])
+            ready = raw == "active"
+            state["https"] = {"state": "ready" if ready else "failed" if raw == "failed" else "pending", "message": "Cloudflare reports your secure domain is active." if ready else "HTTPS is not ready. Ask your admin to connect the domain, then check again."}
+            if raw in ("active", "pending", "initializing"):
+                state["connection"] = {"state": "connected", "message": "Domain registered with Cloudflare."}
+            with connect() as con:
+                con.execute("UPDATE sites SET domain_active=? WHERE id=? AND custom_domain=?", (int(ready), user["site_id"], state["domain"]))
+        else:
+            ready = bool(row["domain_active"])
+            state["https"] = {"state": "ready" if ready else "pending", "message": "Your admin has activated HTTPS." if ready else "Waiting for your admin to activate your secure domain."}
+        state["https"]["checked_at"] = now_text()
+        return save_domain_setup(user["site_id"], state)
 
     @app.post("/api/client/publish")
     def publish(request: Request):
@@ -1168,7 +1331,14 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
             raise HTTPException(404, "Upload not found")
         row = get_site(site_id)
         user = current_user(request)
-        if not row or (not row["published"] and (not user or user["site_id"] != site_id)):
+        def references_asset(value, url):
+            if isinstance(value, dict):
+                return any(references_asset(v, url) for v in value.values())
+            if isinstance(value, list):
+                return any(references_asset(v, url) for v in value)
+            return value == url
+        shared_saved_asset = bool(row and site_payload(row).get("info_saved") and references_asset(json.loads(row["content"]), f"/uploads/{site_id}/{filename}"))
+        if not row or (not row["published"] and not shared_saved_asset and (not user or user["site_id"] != site_id)):
             raise HTTPException(404, "Upload not found")
         path = upload_dir / str(site_id) / filename
         if not path.is_file():
@@ -1453,6 +1623,17 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
             site["name"] = site.get("business_name") or row["name"]
             site["preview_kind"] = "Website preview"
         return render_site(request, row, site_override=site, is_preview=True)
+
+    @app.get("/review/{slug}", response_class=HTMLResponse)
+    def saved_review(slug: str, request: Request):
+        with connect() as con:
+            row = con.execute("SELECT * FROM sites WHERE slug=?", (slug,)).fetchone()
+        if not row or not site_payload(row).get("info_saved"):
+            raise HTTPException(404, "Save your website info to prepare the preview link")
+        response = render_site(request, row, site_override=site_payload(row), is_preview=True)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Robots-Tag"] = "noindex, nofollow"
+        return response
 
     @app.get("/s/{slug}", response_class=HTMLResponse)
     def public_site(slug: str, request: Request):

@@ -80,6 +80,22 @@ class UnconfiguredHosting(HostingProvider):
         return DeployResult(False, f"{self.label} publishing is not configured yet")
 
 
+class DemoHosting(HostingProvider):
+    """Local flow demonstration: never contacts a hosting service."""
+
+    name = "cloudflare"
+    label = "Cloudflare (local demo)"
+
+    def preview_url(self, site_key):
+        return f"/s/{site_key}"
+
+    def deploy(self, site_key, release_dir):
+        return DeployResult((Path(release_dir) / "index.html").is_file(), "")
+
+    def remove(self, site_key):
+        return DeployResult(True)
+
+
 class CloudflarePagesHosting(HostingProvider):
     """Upload a built release to an existing Cloudflare Pages Direct Upload project."""
 
@@ -112,7 +128,7 @@ class CloudflarePagesHosting(HostingProvider):
     def deploy(self, site_key: str, release_dir: Path) -> DeployResult:
         try:
             project = self._project(site_key)
-            release_dir = Path(release_dir)
+            release_dir = Path(release_dir).resolve()
             if not (release_dir / "index.html").is_file():
                 return DeployResult(False, "The generated website package is missing index.html")
             executable = shutil.which(self.wrangler_bin)
@@ -120,7 +136,7 @@ class CloudflarePagesHosting(HostingProvider):
                 return DeployResult(False, "Wrangler is not installed on the publishing server")
             environment = {**os.environ, "CLOUDFLARE_ACCOUNT_ID": self.account_id, "CLOUDFLARE_API_TOKEN": self.api_token}
             result = subprocess.run([executable, "pages", "deploy", str(release_dir), "--project-name", project, "--branch", "main"],
-                                    env=environment, capture_output=True, text=True, timeout=300, check=False)
+                                    cwd=release_dir, env=environment, capture_output=True, text=True, timeout=300, check=False)
             if result.returncode:
                 message = (result.stderr or result.stdout or "Cloudflare deployment failed").replace(self.api_token, "[redacted]")
                 return DeployResult(False, message.strip()[-300:])

@@ -53,6 +53,8 @@ For HTTPS deployments, set COOKIE_SECURE=1. Back up PostgreSQL with `pg_dump` an
 
 ## Tests
 
+The local launcher enables `SITEGENIE_LOCAL_DEMO=1` for the publishing/domain flow. Website Info Save updates the shareable `/review/<slug>` preview. Step 3 has visible address, upload, admin-connection, DNS and HTTPS cards. In local demo mode the upload and verification actions are simulated, **Simulate admin connection** lets you try the handoff, and all website buttons open local copies. No Cloudflare or DNS requests are made by these actions. Demo progress survives refresh and is invalidated outside demo mode. Production does not enable this flag. To explicitly test real local integrations, set `SITEGENIE_LOCAL_DEMO=0` before starting the local launcher.
+
     python -m pytest -q
     node --check static/admin.js
     node --check static/builder.js

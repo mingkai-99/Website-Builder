@@ -2,6 +2,7 @@
 
 import argparse
 import logging
+import os
 from pathlib import Path
 
 from uvicorn import Config, Server
@@ -42,6 +43,7 @@ class LocalReload(StatReload):
 
 
 def main():
+    os.environ.setdefault('SITEGENIE_LOCAL_DEMO', '1')
     parser = argparse.ArgumentParser()
     parser.add_argument('--port', type=int, default=8000)
     args = parser.parse_args()
