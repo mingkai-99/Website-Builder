@@ -33,10 +33,9 @@ const aboutVideoMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
 const aboutVideoObserver='IntersectionObserver' in window?new IntersectionObserver(entries=>{
   for(const entry of entries){
     const video=entry.target;
-    if(entry.isIntersecting&&!aboutVideoMotion.matches&&!video.dataset.userPaused){
+    if(entry.isIntersecting&&!aboutVideoMotion.matches){
       video.play().catch(()=>{}); // Browsers may still reject autoplay; controls remain available.
     }else if(!entry.isIntersecting&&video.dataset.autoPlaying==='true'){
-      video.dataset.autoPausing='true';
       video.pause();
     }
   }
@@ -47,16 +46,11 @@ window.initAboutVideos=function(root=document){
     video.dataset.aboutVideoReady='true';
     video.muted=true;
     video.loop=true;
-    video.controls=true;
-    video.addEventListener('play',()=>{
-      video.dataset.autoPlaying=video.dataset.userPaused?'false':'true';
-      delete video.dataset.userPaused;
-    });
+    video.controls=false;
+    video.tabIndex=-1;
+    video.setAttribute('aria-hidden','true');
+    video.addEventListener('play',()=>{video.dataset.autoPlaying='true';});
     video.addEventListener('pause',()=>{
-      if(video.dataset.autoPausing){delete video.dataset.autoPausing;}
-      else if(video.isConnected){
-        video.dataset.userPaused='true';
-      }
       video.dataset.autoPlaying='false';
     });
     if(aboutVideoObserver)aboutVideoObserver.observe(video);
@@ -65,7 +59,7 @@ window.initAboutVideos=function(root=document){
 window.initAboutVideos();
 aboutVideoMotion.addEventListener?.('change',()=>{
   if(aboutVideoMotion.matches)document.querySelectorAll('.concept-about-video').forEach(video=>{
-    if(video.dataset.autoPlaying==='true'){video.dataset.autoPausing='true';video.pause();}
+    if(video.dataset.autoPlaying==='true')video.pause();
   });
 });
 const headerLogo=document.querySelector('.restaurant-brand img');

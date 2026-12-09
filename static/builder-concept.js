@@ -101,7 +101,7 @@ window.builderConcept=(()=>{
   }
   function video(doc,file,background){
     const element=doc.createElement('video');element.src=file.url;element.playsInline=true;element.preload='metadata';element.setAttribute('playsinline','');
-    if(background){element.className='concept-hero-video';element.autoplay=true;element.muted=true;element.loop=true;element.setAttribute('aria-hidden','true');}else{element.controls=true;element.muted=true;element.loop=true;}
+    if(background){element.className='concept-hero-video';element.autoplay=true;element.muted=true;element.loop=true;element.setAttribute('aria-hidden','true');}else{element.controls=false;element.muted=true;element.loop=true;element.tabIndex=-1;element.setAttribute('aria-hidden','true');}
     return element;
   }
   function apply(frame,mode){
