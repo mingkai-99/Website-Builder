@@ -29,6 +29,45 @@ function trimHeaderLogo(image){
     // Keep the original logo when canvas access is unavailable (for example, cross-origin images).
   }
 }
+const aboutVideoMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
+const aboutVideoObserver='IntersectionObserver' in window?new IntersectionObserver(entries=>{
+  for(const entry of entries){
+    const video=entry.target;
+    if(entry.isIntersecting&&!aboutVideoMotion.matches&&!video.dataset.userPaused){
+      video.play().catch(()=>{}); // Browsers may still reject autoplay; controls remain available.
+    }else if(!entry.isIntersecting&&video.dataset.autoPlaying==='true'){
+      video.dataset.autoPausing='true';
+      video.pause();
+    }
+  }
+},{threshold:0.25}):null;
+window.initAboutVideos=function(root=document){
+  root.querySelectorAll('.concept-about-video').forEach(video=>{
+    if(video.dataset.aboutVideoReady)return;
+    video.dataset.aboutVideoReady='true';
+    video.muted=true;
+    video.loop=true;
+    video.controls=true;
+    video.addEventListener('play',()=>{
+      video.dataset.autoPlaying=video.dataset.userPaused?'false':'true';
+      delete video.dataset.userPaused;
+    });
+    video.addEventListener('pause',()=>{
+      if(video.dataset.autoPausing){delete video.dataset.autoPausing;}
+      else if(video.isConnected){
+        video.dataset.userPaused='true';
+      }
+      video.dataset.autoPlaying='false';
+    });
+    if(aboutVideoObserver)aboutVideoObserver.observe(video);
+  });
+};
+window.initAboutVideos();
+aboutVideoMotion.addEventListener?.('change',()=>{
+  if(aboutVideoMotion.matches)document.querySelectorAll('.concept-about-video').forEach(video=>{
+    if(video.dataset.autoPlaying==='true'){video.dataset.autoPausing='true';video.pause();}
+  });
+});
 const headerLogo=document.querySelector('.restaurant-brand img');
 if(headerLogo){
   if(headerLogo.complete)trimHeaderLogo(headerLogo);

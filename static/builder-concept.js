@@ -101,7 +101,7 @@ window.builderConcept=(()=>{
   }
   function video(doc,file,background){
     const element=doc.createElement('video');element.src=file.url;element.playsInline=true;element.preload='metadata';element.setAttribute('playsinline','');
-    if(background){element.className='concept-hero-video';element.autoplay=true;element.muted=true;element.loop=true;element.setAttribute('aria-hidden','true');}else element.controls=true;
+    if(background){element.className='concept-hero-video';element.autoplay=true;element.muted=true;element.loop=true;element.setAttribute('aria-hidden','true');}else{element.controls=true;element.muted=true;element.loop=true;}
     return element;
   }
   function apply(frame,mode){
@@ -131,7 +131,7 @@ window.builderConcept=(()=>{
       if(!state.aboutVideo||mode==='template')clip.textContent='▶ Video preview';
       if(image)image.replaceWith(clip);else about.append(clip);
     }
-    if(!state.aboutEligible||state.aboutCount!=='multiple')return;
+    if(!state.aboutEligible||state.aboutCount!=='multiple'){frame.contentWindow?.initAboutVideos?.();return;}
     const sections=mode==='template'?state.sections.map(section=>({...section,title:'Our journey',description:'A second section makes room for your people, values, or milestones.',file:null})):state.sections;
     for(const section of sections){
       const wrap=doc.createElement('div');wrap.className='concept-about-extra '+(section.layout==='centered'?'centered':'')+(section.image_position==='left'?' media-left':'');
@@ -139,6 +139,7 @@ window.builderConcept=(()=>{
       if(section.file?.type.startsWith('video/')){const clip=video(doc,section.file,false);clip.className='concept-about-video';wrap.append(clip);}else{const image=doc.createElement('img');image.src=section.file?.url||'/static/image-placeholder.svg';image.alt=section.title||'About section photo';wrap.append(image);}
       about.append(wrap);
     }
+    frame.contentWindow?.initAboutVideos?.();
   }
   return {setup,apply,renderOptions,optionSettingsFor,mainInfoMediaFor,state,draftMedia,loadFromSite,hasPreviewOnly:()=>false};
 })();
