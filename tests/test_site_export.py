@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from site_export import export_site
 
 
@@ -25,14 +27,18 @@ def test_export_writes_page_routes_and_local_assets(tmp_path):
     assert (tmp_path / "export" / "uploads" / "1" / image).read_bytes() == b"image"
 
 
-def test_export_removes_external_auto_loaded_font_and_map(tmp_path):
+@pytest.mark.parametrize("page", ["home", "locations"])
+def test_export_preserves_embedded_map_and_directions_but_removes_external_font(tmp_path, page):
     static_dir = tmp_path / "source-static"
     static_dir.mkdir()
     (static_dir / "style.css").write_text("@import url('https://fonts.googleapis.com/css2?family=DM+Sans');\nbody{font-family:Arial}", encoding="utf-8")
-    html = '<link href="/static/style.css"><iframe src="https://maps.google.com/maps?q=test"></iframe><a href="https://maps.google.com/">Directions</a>'
-    export_site(lambda page: html, tmp_path / "export", static_dir, tmp_path / "uploads", site_id=1, pages=["home"])
-    exported = (tmp_path / "export" / "index.html").read_text(encoding="utf-8")
-    assert "<iframe" not in exported
+    iframe = '<iframe title="Map of Demo Cafe" src="https://maps.google.com/maps?q=Petaling%20Jaya&amp;output=embed" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>'
+    html = f'<link href="/static/style.css"><div class="location-map-panel">{iframe}<a href="https://maps.google.com/">Directions</a></div>'
+    export_site(lambda page: html, tmp_path / "export", static_dir, tmp_path / "uploads", site_id=1, pages=[page])
+    target = "index.html" if page == "home" else "locations/index.html"
+    exported = (tmp_path / "export" / target).read_text(encoding="utf-8")
+    assert iframe in exported
+    assert "map-offline" not in exported
     assert 'href="https://maps.google.com/"' in exported
     assert "fonts.googleapis.com" not in (tmp_path / "export" / "static" / "style.css").read_text(encoding="utf-8")
 
