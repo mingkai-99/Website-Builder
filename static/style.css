@@ -331,8 +331,8 @@ label{display:flex;flex-direction:column;gap:6px;font-weight:700;font-size:13px}
 .site-body.nav-pages .restaurant-main{flex:1 0 auto;margin-top:0;margin-bottom:0}
 .site-body.nav-pages.home-view .restaurant-hero{flex:1 0 auto}
 .site-body.nav-pages.home-view .restaurant-main{flex:0 0 auto}
-/* Keep the final divider with the footer when short pages stretch to fill the screen. */
-.site-body .restaurant-main>.restaurant-section:last-child{border-bottom:0}
+/* Separate-page previews keep hidden sections in the DOM, so target every page section. */
+.site-body .restaurant-main>.restaurant-section:last-child,.site-body.nav-pages .restaurant-main>.restaurant-section{border-bottom:0}
 .site-body .restaurant-footer{position:relative}
 .site-body .restaurant-footer::before{content:"";position:absolute;top:0;inset-inline:max(25px,calc((100vw - 1100px)/2));border-top:1px solid var(--site-border);pointer-events:none}
 .site-body.theme-custom.page-picture{background-image:linear-gradient(rgba(var(--page-tint-rgb),var(--page-overlay)),rgba(var(--page-tint-rgb),var(--page-overlay))),var(--page-photo);background-size:cover;background-position:center;background-attachment:fixed;background-repeat:no-repeat}
