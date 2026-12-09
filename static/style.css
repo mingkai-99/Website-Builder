@@ -406,7 +406,8 @@ label{display:flex;flex-direction:column;gap:6px;font-weight:700;font-size:13px}
 .site-body .restaurant-hero{--hero-photo:linear-gradient(130deg,var(--site-accent),var(--site-dark))}
 .site-body .hero-full{background-image:linear-gradient(90deg,rgba(20,16,14,.82),rgba(20,16,14,.12)),var(--hero-photo);background-size:cover;background-position:center;color:#fff}
 .site-body .restaurant-hero.concept-video-hero{position:relative;isolation:isolate;overflow:hidden;background:#211b17}
-.site-body .restaurant-hero.hero-full.concept-video-hero{min-height:var(--video-hero-height,calc(100svh - 77px))}
+.site-body .restaurant-hero.hero-full.concept-video-hero{min-height:var(--hero-viewport-height,calc(100svh - 77px))}
+.site-body:not(.nav-pages) .restaurant-hero.hero-full.hero-size-wide:not(.concept-video-hero){min-height:var(--hero-viewport-height,calc(100svh - 77px))}
 .site-body .concept-hero-video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;z-index:0}
 .site-body .restaurant-hero.concept-video-hero::before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgba(20,16,14,.76),rgba(20,16,14,.25));z-index:1}
 .site-body .restaurant-hero.concept-video-hero .hero-copy{position:relative;z-index:2}
