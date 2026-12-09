@@ -42,13 +42,13 @@ def make_client(client, name="Kopi & Co", slug="kopi", email="owner@kopi.test", 
 
 def test_portal_uses_pagearc_icon_and_name(client):
     login_page = client.get("/login").text
-    assert "Sign in · WebCanvas" in login_page
-    assert 'src="/static/webcanvas-mark.svg" alt="WebCanvas logo"' in login_page
-    assert client.get("/static/webcanvas-mark.svg").status_code == 200
+    assert "Sign in · Webass" in login_page
+    assert 'src="/static/webass-mark.svg" alt="Webass logo"' in login_page
+    assert client.get("/static/webass-mark.svg").status_code == 200
     login(client, "admin@example.com", "AdminPass123!")
     admin_page = client.get("/admin").text
-    assert "Admin · WebCanvas" in admin_page
-    assert 'src="/static/webcanvas-mark.svg"' in admin_page
+    assert "Admin · Webass" in admin_page
+    assert 'src="/static/webass-mark.svg"' in admin_page
 
 
 def test_admin_assigns_one_external_host_per_client(client):
@@ -141,8 +141,8 @@ def test_builder_guides_menu_and_publishing(client):
     builder = client.get("/builder")
     assert builder.status_code == 200
     page = builder.text
-    assert '<title>Site builder · WebCanvas</title>' in page
-    assert '<img class="brand-mark small" src="/static/webcanvas-mark.svg" alt="">WebCanvas' in page
+    assert '<title>Site builder · Webass</title>' in page
+    assert '<img class="brand-mark small" src="/static/webass-mark.svg" alt="">Webass' in page
     assert 'id="menu-layout-settings" class="panel subpanel inline-option-settings" hidden' in page
     assert 'id="publish-review"' in page
     assert 'id="live-site-link"' in page
@@ -176,7 +176,7 @@ def test_builder_with_no_dns_destination_does_not_guess(client, monkeypatch):
     page = client.get("/builder").text
     assert 'data-dns-ipv4=""' in page
     assert 'id="dns-unavailable"' in page
-    assert 'Ask your WebCanvas admin for the address your domain provider should use.' in page
+    assert 'Ask your Webass admin for the address your domain provider should use.' in page
 
 
 def test_builder_rejects_invalid_dns_destination(client, monkeypatch):
@@ -2160,12 +2160,12 @@ def test_publish_runs_in_the_background_and_ends_live(client, tmp_path):
     assert published.status_code == 200
     assert published.json()["publish"]["state"] in ("building", "uploading", "live")
     status = wait_for_publish(client)
-    assert status["state"] == "live" and status["live_at"] and status["host"] == "WebCanvas" and status["uploads"] is False
+    assert status["state"] == "live" and status["live_at"] and status["host"] == "Webass" and status["uploads"] is False
     releases = [path for path in (tmp_path / "releases" / "1").iterdir() if path.is_dir()]
     assert len(releases) == 1
     published_html = (releases[0] / "index.html").read_text(encoding="utf-8")
     assert "Published Name" in published_html
-    assert "Made with WebCanvas" not in published_html
+    assert "Made with Webass" not in published_html
     assert '<link rel="icon" href="/static/site-icon.svg">' in published_html
     assert (releases[0] / "static" / "site-icon.svg").is_file()
     assert (releases[0] / "static" / "style.css").is_file()

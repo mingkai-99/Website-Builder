@@ -33,7 +33,7 @@ if ($Backend) {
     function Test-SiteGenie {
         try {
             $info = Invoke-RestMethod -Uri $healthUrl -TimeoutSec 2
-            return $info.info.title -in @('WebCanvas', 'PageArc', 'SiteGenie')
+            return $info.info.title -in @('Webass', 'WebCanvas', 'PageArc', 'SiteGenie')
         }
         catch {
             return $false
@@ -124,7 +124,7 @@ if ($Backend) {
             for ($attempt = 0; $attempt -lt 40; $attempt++) {
                 try {
                     $info = Invoke-RestMethod -Uri $health -TimeoutSec 2
-                    if ($info.info.title -in @('WebCanvas', 'PageArc', 'SiteGenie')) {
+                    if ($info.info.title -in @('Webass', 'WebCanvas', 'PageArc', 'SiteGenie')) {
                         Start-Process $url
                         return
                     }
@@ -149,7 +149,7 @@ $backendProcess = $null
 $webProcess = $null
 
 function Test-Backend {
-    try { (Invoke-RestMethod -Uri $backendUrl -TimeoutSec 2).info.title -in @('WebCanvas', 'PageArc', 'SiteGenie') }
+    try { (Invoke-RestMethod -Uri $backendUrl -TimeoutSec 2).info.title -in @('Webass', 'WebCanvas', 'PageArc', 'SiteGenie') }
     catch { $false }
 }
 function Test-Web {
@@ -192,10 +192,10 @@ if (-not (Test-Web)) {
 for ($attempt = 0; $attempt -lt 120; $attempt++) {
     if ((Test-BackendReady) -and (Test-Web)) { break }
     if (($backendProcess -and $backendProcess.HasExited) -or ($webProcess -and $webProcess.HasExited)) {
-        throw 'A WebCanvas server exited during startup. Check the backend and web terminal tabs for errors.'
+        throw 'A Webass server exited during startup. Check the backend and web terminal tabs for errors.'
     }
     Start-Sleep -Milliseconds 500
 }
-if (-not (Test-BackendReady) -or -not (Test-Web)) { throw 'WebCanvas did not start. Check the backend and web terminal tabs for errors.' }
-Write-Host "WebCanvas is ready at $webUrl"
+if (-not (Test-BackendReady) -or -not (Test-Web)) { throw 'Webass did not start. Check the backend and web terminal tabs for errors.' }
+Write-Host "Webass is ready at $webUrl"
 if (-not $NoBrowser) { Start-Process $webUrl | Out-Null }
