@@ -547,7 +547,7 @@ body:not(.builder-template-step) .builder-workspace{display:block}
 .builder-publish-step .domain-card>p{margin-bottom:16px}
 .builder-publish-step .domain-card input[readonly]{background:var(--paper)}
 .publishing-overview{margin-bottom:24px;padding:12px;border:1px solid var(--line);border-radius:16px;background:var(--white)}
-.publishing-overview ol{list-style:none;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;margin:0;padding:0}
+.publishing-overview ol{list-style:none;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin:0;padding:0}
 .publishing-overview li{min-width:0}
 .publishing-overview a{display:flex;align-items:center;gap:8px;min-height:62px;padding:10px 8px;border-radius:10px;transition:background 120ms ease-out}
 .publishing-overview a:hover{background:var(--paper)}

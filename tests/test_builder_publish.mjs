@@ -19,6 +19,18 @@ function publishState(site, publishStatus = null) {
   return fields;
 }
 
+test('domain connection runs within upload and gives a truthful retry after upload succeeds', () => {
+  const site = { published: true, custom_domain: 'www.example.com', slug: 'cloud', hosting_provider: 'cloudflare' };
+  const connecting = publishState(site, { state: 'uploading', step: 'connecting', host: 'Cloudflare' });
+  assert.match(connecting['publish-status'].textContent, /Connecting your saved address automatically/);
+  assert.equal(connecting.publish.disabled, true);
+  const failed = publishState(site, { state: 'failed', step: 'connecting', error: 'Cloudflare unavailable', hosting_url: 'https://cloud.pages.dev' });
+  assert.match(failed['publish-status'].textContent, /uploaded successfully.*could not be connected/);
+  assert.equal(failed.publish.textContent, 'Retry upload & connection');
+  assert.equal(failed['live-site-link'].href, 'https://cloud.pages.dev');
+  assert.equal(failed.publish.disabled, false);
+});
+
 test('first publish creates a public PageArc review link awaiting admin approval', () => {
   const draft = publishState({ published: false, custom_domain: 'kopi.example.com', domain_active: false, slug: 'kopi' });
   assert.equal(draft.publish.textContent, 'Publish review link');

@@ -740,11 +740,11 @@ function renderPublishProgress(){
   const visible=Boolean(ps&&['building','uploading','failed','live'].includes(ps.state));
   list.hidden=!visible;
   if(!visible)return;
-  const order=['preparing','sending','live'];
-  const now=order.indexOf(ps.state==='building'?'preparing':ps.state==='uploading'?'sending':ps.step||'preparing');
+  const order=['preparing','sending','connecting','live'];
+  const now=order.indexOf(ps.state==='building'?'preparing':ps.state==='uploading'?(ps.step==='connecting'?'connecting':'sending'):ps.step||'preparing');
   list.querySelectorAll('li').forEach(item=>{
     const index=order.indexOf(item.dataset.step);
-    item.hidden=item.dataset.step==='sending'&&!ps.uploads;
+    item.hidden=(item.dataset.step==='sending'&&!ps.uploads)||(item.dataset.step==='connecting'&&(!site.custom_domain||!(site.hosting_provider==='cloudflare'||ps.demo)));
     item.className=ps.state==='live'?'done':ps.state==='failed'&&index===now?'failed':index<now?'done':index===now?'active':'';
   });
 }
@@ -771,7 +771,10 @@ async function pollPublishStatus(){
     }
   }finally{publishPolling=false;}
   if(status?.state==='live'){message('Your website is updated and live.');refreshDomainSetup().catch(()=>{});}
-  else if(status?.state==='failed')message('Your last update did not go live. Your previous version is still showing.',false);
+  else if(status?.state==='failed'){
+    message(status.step==='connecting'?'Your website uploaded, but its address connection failed. Retry upload and connection.':'Your last update did not go live. Your previous version is still showing.',false);
+    refreshDomainSetup().catch(()=>{});
+  }
 }
 function updatePublishStatus(){
   const awaitingAdmin=Boolean(site.custom_domain&&!site.domain_active);
@@ -797,14 +800,14 @@ function updatePublishStatus(){
   const ps=typeof window!=='undefined'?window.publishStatus:null;
   if(site.hosting_provider==='cloudflare'){
     const cloudLive=Boolean(site.published&&ps?.state==='live');
-    $('website-summary').textContent=cloudLive?(site.custom_domain&&site.domain_active?'Your website is live on your own address.':'Your website is live on Cloudflare Pages. Your custom domain can be connected next.'):site.published?'Your PageArc review link is ready. Cloudflare publishing has not completed.':'Your website is a draft. Publish when your design is ready.';
-    $('publish-next-step').textContent=site.custom_domain?(site.domain_active?'Your custom domain is active on Cloudflare Pages.':'Next: ask your admin to connect the domain in Cloudflare Pages, then point its DNS record to the Pages address shown in the instructions.'):cloudLive?'You can use the Cloudflare Pages address to test the website.':'Publish to generate the website and send it to Cloudflare Pages.';
+    $('website-summary').textContent=cloudLive?(site.custom_domain&&site.domain_active?'Your website is live on your own address.':'Your website is live on Cloudflare Pages. Your saved domain connects automatically during upload.'):site.published?'Your PageArc review link is ready. Cloudflare publishing has not completed.':'Your website is a draft. Publish when your design is ready.';
+    $('publish-next-step').textContent=site.custom_domain?(site.domain_active?'Your custom domain is active on Cloudflare Pages.':'Next: upload to connect your saved address automatically, then configure DNS and check HTTPS below.'):cloudLive?'You can use the Cloudflare Pages address to test the website.':'Publish to generate the website and send it to Cloudflare Pages.';
     $('live-site-link').href=site.custom_domain&&site.domain_active?'https://'+site.custom_domain:cloudLive&&ps.hosting_url?ps.hosting_url:'/s/'+encodeURIComponent(site.slug);
     $('live-site-link').textContent=cloudLive?'Open Cloudflare website':'Open review';
   }
   if(site.hosting_provider==='cloudflare'){
     $('publish-heading').textContent='Generate & upload your website';
-    $('publish-intro').textContent='Build a copy of your saved Website Info and send it to Cloudflare. Save your website info before uploading. Domain connection and DNS checks are separate steps below.';
+    $('publish-intro').textContent='Build a copy of your saved Website Info and send it to Cloudflare. Save your website info before uploading. Your saved custom domain is connected automatically after upload. Configure DNS and check HTTPS below.';
     $('publish').textContent='Generate & upload website';
     if(ps?.state==='live')$('publish-status').textContent='Your latest upload is live on Cloudflare Pages.';
   }
@@ -816,11 +819,12 @@ function updatePublishStatus(){
   $('publish').disabled=busy;
   if(busy){
     $('publish-heading').textContent='Publishing your website…';
-    $('publish-status').textContent=ps.state==='building'?'Preparing your website files. Your current version stays online.':'Sending your website to '+ps.host+'. Your current version stays online until this finishes.';
+    $('publish-status').textContent=ps.state==='building'?'Preparing your website files. Your current version stays online.':ps.step==='connecting'?'Website uploaded. Connecting your saved address automatically…':'Sending your website to '+ps.host+'. Your current version stays online until this finishes.';
     $('publish').textContent='Publishing…';
   }else if(ps?.state==='failed'){
-    $('publish-status').textContent='Your last update did not go live. Your previous version is still showing.'+(ps.error?' ('+ps.error+')':'');
-    $('publish').textContent='Try again';
+    $('publish-status').textContent=(ps.step==='connecting'?'Your website uploaded successfully, but its custom address could not be connected. Retry upload and connection.':'Your last update did not go live. Your previous version is still showing.')+(ps.error?' ('+ps.error+')':'');
+    if(ps.step==='connecting'&&ps.hosting_url){$('live-site-link').hidden=false;$('live-site-link').href=ps.hosting_url;$('live-site-link').textContent='Open uploaded website';}
+    $('publish').textContent=ps.step==='connecting'?'Retry upload & connection':'Try again';
   }else if(ps?.state==='live'&&ps.live_at&&site.published){
     $('publish-status').textContent=$('publish-status').textContent+' Last updated '+(typeof formatPublishTime==='function'?formatPublishTime(ps.live_at):ps.live_at)+'.';
   }
@@ -865,10 +869,9 @@ function publishingSteps(site={}, publication={}, setup={}){
   return [
     {state:site.info_saved?'done':'pending',label:site.info_saved?'Ready':'Save info first'},
     {state:savedDomain?'done':'optional',label:savedDomain?'Saved':'Optional'},
-    upload==='live'?(addressChanged?{state:'pending',label:'Upload again'}:{state:'done',label:'Uploaded'}):upload==='failed'?{state:'failed',label:'Upload failed'}:['building','uploading'].includes(upload)?{state:'active',label:upload==='building'?'Preparing':'Uploading'}:{state:'pending',label:'Not uploaded'},
-    status(matches?setup.connection?.state:null,'connected','Connected'),
-    status(matches?setup.dns?.state:null,'verified','Verified'),
-    status(matches?setup.https?.state:null,'ready','Secure'),
+    upload==='live'?(addressChanged?{state:'pending',label:'Upload again'}:{state:'done',label:'Uploaded'}):upload==='failed'?{state:'failed',label:publication.step==='connecting'?'Connection failed':'Upload failed'}:['building','uploading'].includes(upload)?{state:'active',label:upload==='building'?'Preparing':publication.step==='connecting'?'Connecting':'Uploading'}:{state:'pending',label:'Not uploaded'},
+    savedDomain?status(matches?setup.dns?.state:null,'verified','Verified'):{state:'optional',label:'Optional'},
+    savedDomain?status(matches?setup.https?.state:null,'ready','Secure'):{state:'optional',label:'Optional'},
   ];
 }
 function renderPublishingOverview(){
@@ -902,9 +905,9 @@ function renderDomainSetup(){
     $(id).textContent=(labels[value.state]||value.state)+'. '+(value.message||'')+(value.checked_at?' Last checked '+formatPublishTime(value.checked_at)+'.':'');
   }
   const canCheck=Boolean(state.domain&&state.published&&state.upload_state==='live'&&state.published_domain===state.domain);
-  $('check-dns').disabled=!canCheck||(state.demo&&state.connection?.state!=='connected');
+  $('connection-step-status').hidden=!state.domain;
+  $('check-dns').disabled=!canCheck||((state.demo||state.provider==='cloudflare')&&state.connection?.state!=='connected');
   $('check-https').disabled=!canCheck||state.dns?.state!=='verified';
-  if($('demo-connect-domain'))$('demo-connect-domain').disabled=!canCheck;
   const ready=canCheck&&state.https?.state==='ready';
   $('live-address-block').hidden=!ready;
   $('live-address').value=ready?'https://'+state.domain:'';
@@ -914,7 +917,11 @@ function renderDomainSetup(){
     $('live-site-link').href='/s/'+encodeURIComponent(site.slug);
     if(window.publishStatus?.state==='live')$('live-site-link').textContent='Open uploaded demo';
     $('domain-status').textContent=ready?'Demo complete. Your simulated address is connected; Open demo website shows the local uploaded copy.':'Local demo: complete each step above. No real domain changes are required.';
-    $('publish-next-step').textContent=ready?'Demo complete. You can try another address or open your local website.':'Next: simulate the admin connection, then try Check DNS and Check secure connection below.';
+    $('publish-next-step').textContent=ready?'Demo complete. You can try another address or open your local website.':'Next: upload to connect the demo address automatically, then try Check DNS and Check secure connection below.';
+  }else if(state.provider==='cloudflare'){
+    const connected=state.connection?.state==='connected';
+    $('domain-status').textContent=ready?'Your custom domain is connected and HTTPS is ready.':connected?'Your address is registered with Cloudflare. Configure DNS, then check HTTPS.':'Your saved address connects automatically when you upload. Retry upload and connection if it failed.';
+    $('publish-next-step').textContent=connected?'Next: configure your domain’s DNS record below, then check DNS and HTTPS.':'Next: upload your website to connect its saved address automatically.';
   }else if(ready){$('domain-status').textContent='Your custom domain is connected and HTTPS is ready.';}
   updateDnsRecord();
 }
@@ -925,7 +932,7 @@ async function refreshDomainSetup(){
 }
 async function runDomainAction(buttonId,path,method='POST',body=null){
   const button=$(buttonId);const label=button.textContent;
-  button.disabled=true;button.textContent=buttonId==='save-domain'?'Saving…':buttonId==='demo-connect-domain'?'Connecting…':'Checking…';
+  button.disabled=true;button.textContent=buttonId==='save-domain'?'Saving…':'Checking…';
   try{
     const r=await fetch(path,{method,headers:{'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
     const result=await r.json();
@@ -938,25 +945,22 @@ async function runDomainAction(buttonId,path,method='POST',body=null){
     }
     renderDomainSetup();
   }catch(error){
-    const id=buttonId==='check-dns'?'dns-step-status':buttonId==='check-https'?'https-step-status':buttonId==='demo-connect-domain'?'connection-step-status':'address-save-status';
+    const id=buttonId==='check-dns'?'dns-step-status':buttonId==='check-https'?'https-step-status':'address-save-status';
     $(id).textContent=error.message||'Could not finish. Check your connection and try again.';
     $(id).dataset.state='failed';
   }finally{button.textContent=label;button.disabled=false;if(window.domainSetup&&buttonId!=='save-domain'){
     const state=window.domainSetup;const canCheck=state.domain&&state.published&&state.upload_state==='live'&&state.published_domain===state.domain;
-    $('check-dns').disabled=!canCheck||(state.demo&&state.connection?.state!=='connected');$('check-https').disabled=!canCheck||state.dns?.state!=='verified';
+    $('check-dns').disabled=!canCheck||((state.demo||state.provider==='cloudflare')&&state.connection?.state!=='connected');
+    $('check-https').disabled=!canCheck||state.dns?.state!=='verified';
   }}
 }
 $('save-domain').onclick=()=>runDomainAction('save-domain','/api/client/domain','PUT',{domain:$('custom-domain').value});
 if($('copy-preview-link'))$('copy-preview-link').onclick=async()=>{
   try{await navigator.clipboard.writeText($('website-url').value);message('Preview link copied.');}catch{message('Could not copy. Select and copy the preview link above.',false);}
 };
-if($('demo-connect-domain'))$('demo-connect-domain').onclick=()=>runDomainAction('demo-connect-domain','/api/client/domain/demo-connect');
 $('check-dns').onclick=()=>runDomainAction('check-dns','/api/client/domain/check-dns');
 $('check-https').onclick=()=>runDomainAction('check-https','/api/client/domain/check-https');
-$('refresh-domain').onclick=async()=>{
-  $('refresh-domain').disabled=true;
-  try{await refreshDomainSetup();}catch(error){$('connection-step-status').textContent=error.message;}finally{$('refresh-domain').disabled=false;}
-};
+
 document.querySelectorAll('[data-template-panel]').forEach(button=>button.onclick=()=>{showStage('template');showPanel(button.dataset.templatePanel);});
 async function saveChanges(){
   if(!site)return false;

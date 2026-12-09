@@ -53,7 +53,9 @@ For HTTPS deployments, set COOKIE_SECURE=1. Back up PostgreSQL with `pg_dump` an
 
 ## Tests
 
-The local launcher enables `SITEGENIE_LOCAL_DEMO=1` for the publishing/domain flow. Website Info Save updates the shareable `/review/<slug>` preview. Step 3 has visible address, upload, admin-connection, DNS and HTTPS cards. In local demo mode the upload and verification actions are simulated, **Simulate admin connection** lets you try the handoff, and all website buttons open local copies. No Cloudflare or DNS requests are made by these actions. Demo progress survives refresh and is invalidated outside demo mode. Production does not enable this flag. To explicitly test real local integrations, set `SITEGENIE_LOCAL_DEMO=0` before starting the local launcher.
+The publishing flow has five steps: preview, save address, upload and connect, DNS, and HTTPS. For Cloudflare hosting, a successful upload automatically registers the saved custom domain with the assigned Pages project. A connection failure appears within the upload step with a retry action; no separate admin handoff is required. DNS and HTTPS checks follow registration. Websites without a custom domain can use their Pages address directly.
+
+The local launcher enables `SITEGENIE_LOCAL_DEMO=1` for this flow. Upload automatically simulates domain connection, and DNS/HTTPS checks are simulated without external requests. Website buttons open local copies. Demo progress survives refresh and is invalidated outside demo mode. Production does not enable this flag. To test real local integrations, set `SITEGENIE_LOCAL_DEMO=0` before starting the local launcher.
 
     python -m pytest -q
     node --check static/admin.js
