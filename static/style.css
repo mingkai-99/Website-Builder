@@ -171,7 +171,7 @@ label{display:flex;flex-direction:column;gap:6px;font-weight:700;font-size:13px}
 .site-body .about-centered .about-image{width:min(100%,720px);height:300px}
 .site-body .about-no-image{display:block}
 @media(max-width:700px){.site-body .about-section{grid-template-columns:1fr}.site-body .about-image{height:240px}}
-.site-body .concept-about-video{display:block;width:100%;max-width:720px;max-height:400px;aspect-ratio:16/9;object-fit:cover;border-radius:16px}
+.site-body .concept-about-video{display:block;width:100%;max-width:720px;max-height:400px;aspect-ratio:16/9;object-fit:cover;border-radius:16px;pointer-events:none}
 .site-body .concept-about-extra{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(24px,5vw,70px);align-items:center;width:100%;padding-top:55px;border-top:1px solid var(--site-border,#ddd)}
 .site-body .concept-about-extra.centered{display:flex;flex-direction:column;text-align:center}
 .site-body .concept-about-extra.centered .about-copy>p:last-child{margin-inline:auto}
@@ -535,7 +535,7 @@ body:not(.builder-template-step) .builder-workspace{display:block}
 .guided-setup>.eyebrow{margin-bottom:6px}
 .guided-setup>.setup-summary{margin:16px 0 22px;padding:15px 18px;border-radius:10px;background:#eaf4ed;color:#214632;font-weight:700}
 .setup-block,.setup-disclosure{border-top:1px solid var(--line);padding:20px 0}
-/* Stitch publishing structure, using WebCanvas's existing theme and typography. */
+/* Stitch publishing structure, using Webass's existing theme and typography. */
 .builder-publish-step .builder-workspace{grid-template-columns:minmax(0,1fr)}
 .builder-publish-step .builder-editor{width:100%;max-width:960px;margin-inline:auto;min-width:0}
 .builder-publish-step .page-heading{max-width:960px;margin-inline:auto}

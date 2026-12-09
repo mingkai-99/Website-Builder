@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Update the WebCanvas staging app from a source archive. Run with sudo.
+# Update the Webass staging app from a source archive. Run with sudo.
 # Usage: sudo bash update-staging.sh /home/mingkai/pagearc-staging-<rev>.tar.gz
-# Touches only WebCanvas staging paths and the sitegenie-staging service.
+# Touches only Webass staging paths and the sitegenie-staging service.
 set -euo pipefail
 
 archive=${1:?usage: sudo bash update-staging.sh <source-archive.tar.gz>}
