@@ -535,7 +535,7 @@ body:not(.builder-template-step) .builder-workspace{display:block}
 .guided-setup>.eyebrow{margin-bottom:6px}
 .guided-setup>.setup-summary{margin:16px 0 22px;padding:15px 18px;border-radius:10px;background:#eaf4ed;color:#214632;font-weight:700}
 .setup-block,.setup-disclosure{border-top:1px solid var(--line);padding:20px 0}
-/* Stitch publishing structure, using Webass's existing theme and typography. */
+/* Stitch publishing structure, using webaas's existing theme and typography. */
 .builder-publish-step .builder-workspace{grid-template-columns:minmax(0,1fr)}
 .builder-publish-step .builder-editor{width:100%;max-width:960px;margin-inline:auto;min-width:0}
 .builder-publish-step .page-heading{max-width:960px;margin-inline:auto}

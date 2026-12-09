@@ -55,7 +55,7 @@ class SiteGenieHosting(HostingProvider):
     """Default: SiteGenie renders the published site itself, so there is nothing to upload."""
 
     name = "sitegenie"
-    label = "Webass"
+    label = "webaas"
     uploads = False
 
     def deploy(self, site_key: str, release_dir: Path) -> DeployResult:
