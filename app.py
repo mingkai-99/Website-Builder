@@ -1079,6 +1079,22 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
                             final = {"state": "failed", "step": "sending", "error": result.error}
                         else:
                             final = {"state": "live", "step": "", "error": "", "live_at": now_text()}
+                            if row["custom_domain"] and (local_demo or isinstance(hosting, CloudflarePagesHosting)):
+                                write_publish_status(site_id, state="uploading", step="connecting", error="")
+                                with deployment_lock(site_id):
+                                    current = get_site(site_id)
+                                    # Do not connect an address changed or unpublished during the upload.
+                                    if (current["published"] and current["custom_domain"] == row["custom_domain"]
+                                            and json.loads(current["content"]).get("custom_domain") == row["custom_domain"]):
+                                        progress = domain_setup_state(site_id)
+                                        if progress["connection"]["state"] != "connected":
+                                            connection = DeployResult(True) if local_demo else hosting.attach_domain(row["slug"], row["custom_domain"])
+                                            progress["connection"] = {"state": "connected" if connection.ok else "failed",
+                                                "message": "Demo: address connected automatically. No hosting service was contacted." if local_demo else "Domain registered with Cloudflare. Continue with DNS and HTTPS." if connection.ok else connection.error,
+                                                "checked_at": now_text()}
+                                            save_domain_setup(site_id, progress)
+                                            if not connection.ok:
+                                                final = {"state": "failed", "step": "connecting", "error": connection.error}
                 with deployment_lock(site_id):
                     if site_id in rerun_jobs:
                         continue
@@ -1191,6 +1207,8 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
     @app.post("/api/client/domain/check-dns")
     def check_client_dns(request: Request):
         user, row, state = domain_check_context(request)
+        if state["provider"] == "cloudflare" and state["connection"]["state"] != "connected":
+            raise HTTPException(409, "Upload your website to connect the saved address before checking DNS.")
         if local_demo:
             if state["connection"]["state"] != "connected":
                 raise HTTPException(409, "Simulate the admin connection first.")
@@ -1227,7 +1245,7 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
                 raise HTTPException(409, "Cloudflare publishing is not configured.")
             raw = provider.domain_status(row["slug"], state["domain"])
             ready = raw == "active"
-            state["https"] = {"state": "ready" if ready else "failed" if raw == "failed" else "pending", "message": "Cloudflare reports your secure domain is active." if ready else "HTTPS is not ready. Ask your admin to connect the domain, then check again."}
+            state["https"] = {"state": "ready" if ready else "failed" if raw == "failed" else "pending", "message": "Cloudflare reports your secure domain is active." if ready else "HTTPS is not ready. Confirm DNS points to your website, allow time for Cloudflare to prepare the certificate, then check again."}
             if raw in ("active", "pending", "initializing"):
                 state["connection"] = {"state": "connected", "message": "Domain registered with Cloudflare."}
             with connect() as con:

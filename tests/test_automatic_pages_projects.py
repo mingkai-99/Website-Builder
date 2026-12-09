@@ -1,4 +1,5 @@
 import sqlite3
+import json
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
@@ -91,6 +92,8 @@ def cloudflare(monkeypatch, tmp_path):
         if state['deny']:
             return response(403)
         if url.endswith('/domains') or '/domains/' in url:
+            if state.get('fail_domain'):
+                return response(403)
             return response(200, {'status': 'active'})
         if method == 'GET':
             project = state['projects'].get(url.rsplit('/', 1)[-1])
@@ -140,6 +143,7 @@ def test_first_publish_creates_project_and_reuses_assignment_after_restart(cloud
         project = next(iter(cloudflare['projects'].values()))
         assert status['hosting_url'] == 'https://' + project['subdomain']
         assert c.get('/api/client/domain').json()['target'] == project['subdomain']
+        assert not any('/domains' in url for _, url, _ in cloudflare['api'])
         assert cloudflare['uploads'][0][-3:] == [project['name'], '--branch', 'main']
         with sqlite3.connect(db) as connection:
             assigned = connection.execute('SELECT project_name, subdomain FROM cloudflare_projects WHERE site_id=?', (site_id,)).fetchone()
@@ -226,18 +230,75 @@ def test_changed_cloudflare_account_gets_a_separate_assignment(cloudflare, monke
         assert con.execute('SELECT count(*) FROM cloudflare_projects').fetchone()[0] == 2
 
 
-def test_automatic_project_is_used_for_custom_domain_connection(cloudflare, tmp_path):
+def test_publish_automatically_connects_custom_domain_and_reuses_connection(cloudflare, tmp_path):
     with TestClient(create_app(tmp_path / 'site.db', tmp_path / 'uploads')) as c:
         site_id = new_client(c)
         assert c.put('/api/client/site', json={'custom_domain': 'www.example.com'}).status_code == 200
         c.post('/api/client/publish')
         assert wait_for_publish(c)['state'] == 'live'
         project = next(iter(cloudflare['projects']))
+        setup = c.get('/api/client/domain').json()
+        assert setup['connection']['state'] == 'connected'
+        assert setup['record']['target'] == setup['target']
+        assert any(method == 'POST' and url.endswith('/projects/' + project + '/domains') for method, url, _ in cloudflare['api'])
+        count = sum(method == 'POST' and url.endswith('/domains') for method, url, _ in cloudflare['api'])
+        c.post('/api/client/publish')
+        assert wait_for_publish(c)['state'] == 'live'
+        assert sum(method == 'POST' and url.endswith('/domains') for method, url, _ in cloudflare['api']) == count
         c.post('/api/logout')
         login(c, 'admin@example.com', 'AdminPass123!')
         result = c.post(f'/api/admin/clients/{site_id}/domain/activate')
         assert result.status_code == 202, result.text
         assert any(url.endswith('/projects/' + project + '/domains') for _, url, _ in cloudflare['api'])
+
+
+def test_domain_connection_failure_is_retryable_without_admin(cloudflare, tmp_path):
+    with TestClient(create_app(tmp_path / 'site.db', tmp_path / 'uploads')) as c:
+        new_client(c)
+        c.put('/api/client/site', json={'custom_domain': 'www.example.com'})
+        cloudflare['fail_domain'] = True
+        c.post('/api/client/publish')
+        status = wait_for_publish(c)
+        assert status['state'] == 'failed'
+        assert status['step'] == 'connecting'
+        assert c.get('/api/client/domain').json()['connection']['state'] == 'failed'
+        assert len(cloudflare['uploads']) == 1
+        cloudflare['fail_domain'] = False
+        c.post('/api/client/publish')
+        assert wait_for_publish(c)['state'] == 'live'
+        assert c.get('/api/client/domain').json()['connection']['state'] == 'connected'
+
+
+def test_failed_upload_never_connects_domain(cloudflare, tmp_path):
+    with TestClient(create_app(tmp_path / 'site.db', tmp_path / 'uploads')) as c:
+        new_client(c)
+        c.put('/api/client/site', json={'custom_domain': 'www.example.com'})
+        cloudflare['fail_upload'] = True
+        c.post('/api/client/publish')
+        assert wait_for_publish(c)['state'] == 'failed'
+        assert not any('/domains' in url for _, url, _ in cloudflare['api'])
+
+
+def test_address_changed_during_upload_is_not_connected(cloudflare, tmp_path, monkeypatch):
+    db = tmp_path / 'site.db'
+    with TestClient(create_app(db, tmp_path / 'uploads')) as c:
+        site_id = new_client(c)
+        c.put('/api/client/site', json={'custom_domain': 'www.example.com'})
+
+        def upload(*args, **kwargs):
+            with sqlite3.connect(db) as con:
+                content = json.loads(con.execute('SELECT content FROM sites WHERE id=?', (site_id,)).fetchone()[0])
+                content['custom_domain'] = 'changed.example.com'
+                con.execute('UPDATE sites SET content=? WHERE id=?', (json.dumps(content), site_id))
+            return type('Result', (), {'returncode': 0, 'stderr': '', 'stdout': ''})()
+
+        monkeypatch.setattr('hosting.subprocess.run', upload)
+        c.post('/api/client/publish')
+        assert wait_for_publish(c)['state'] == 'live'
+        assert not any('/domains' in url for _, url, _ in cloudflare['api'])
+        setup = c.get('/api/client/domain').json()
+        assert setup['domain'] == 'changed.example.com'
+        assert setup['connection']['state'] == 'not_started'
 
 
 def test_separate_sqlite_publishers_reuse_the_same_atomic_reservation(cloudflare, tmp_path):

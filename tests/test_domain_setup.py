@@ -24,7 +24,7 @@ def test_local_demo_completes_every_step_without_external_calls(monkeypatch, tmp
         assert c.post('/api/client/domain/demo-connect').status_code == 409
         c.post('/api/client/publish')
         assert wait_for_publish(c)['state'] == 'live'
-        assert c.post('/api/client/domain/demo-connect').json()['connection']['state'] == 'connected'
+        assert c.get('/api/client/domain').json()['connection']['state'] == 'connected'
         assert c.post('/api/client/domain/check-https').status_code == 409
         assert c.post('/api/client/domain/check-dns').json()['dns']['state'] == 'verified'
         assert c.post('/api/client/domain/check-https').json()['https']['state'] == 'ready'
