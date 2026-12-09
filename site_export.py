@@ -1,4 +1,4 @@
-"""Render a published PageArc site into a self-contained static release."""
+"""Render a published WebCanvas site into a self-contained static release."""
 
 import re
 import shutil

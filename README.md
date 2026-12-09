@@ -1,6 +1,6 @@
-# PageArc
+# WebCanvas
 
-PageArc is the customer-facing name. Existing `sitegenie` hosting values and `SITEGENIE_*` environment settings remain supported for compatibility.
+WebCanvas is the customer-facing name. Existing `sitegenie` hosting values and `SITEGENIE_*` environment settings remain supported for compatibility.
 
 ## Industry templates
 
@@ -27,7 +27,7 @@ The client builder stores theme and layout choices, navigation behavior, the men
 
 ## Run locally
 
-Use Python 3.11 or newer and Node.js. On Windows, double-click `start.bat` or run `start-dev.ps1` in PowerShell. The launcher starts the FastAPI backend on port 8000 and a separate local web server on port 5174 in separate visible terminal tabs or windows, then opens `http://127.0.0.1:5174/login`. Keep those terminals open while using the app. Close the backend terminal to stop the backend, or close both server terminals to stop the whole app. Server output and errors remain visible in their terminals. The web server keeps the builder page and local assets available while the backend reloads or restarts. Preview requests reconnect when the backend returns; unsaved edits stay in the open tab, and Save now can be retried. The backend watches application Python files and reloads automatically using a bounded worker restart on Windows. Virtual environments, uploaded files, temporary files, and tests are excluded. Run `./start-dev.ps1 -Restart` to restart the backend while keeping the web server running. A running PageArc backend is recognized by its current name or the legacy SiteGenie name. An unresponsive backend is restarted only after its process identity is verified as belonging to this project. For a foreground backend that you can stop with Ctrl+C, run `./start-dev.ps1 -Backend -NoBrowser`. For local testing, the backend creates admin@gmail.com and client@gmail.com with password Test@1234.
+Use Python 3.11 or newer and Node.js. On Windows, double-click `start.bat` or run `start-dev.ps1` in PowerShell. The launcher starts the FastAPI backend on port 8000 and a separate local web server on port 5174 in separate visible terminal tabs or windows, then opens `http://127.0.0.1:5174/login`. Keep those terminals open while using the app. Close the backend terminal to stop the backend, or close both server terminals to stop the whole app. Server output and errors remain visible in their terminals. The web server keeps the builder page and local assets available while the backend reloads or restarts. Preview requests reconnect when the backend returns; unsaved edits stay in the open tab, and Save now can be retried. The backend watches application Python files and reloads automatically using a bounded worker restart on Windows. Virtual environments, uploaded files, temporary files, and tests are excluded. Run `./start-dev.ps1 -Restart` to restart the backend while keeping the web server running. A running WebCanvas backend is recognized by its current name or the legacy SiteGenie name. An unresponsive backend is restarted only after its process identity is verified as belonging to this project. For a foreground backend that you can stop with Ctrl+C, run `./start-dev.ps1 -Backend -NoBrowser`. For local testing, the backend creates admin@gmail.com and client@gmail.com with password Test@1234.
 
 To run manually, start these commands in separate PowerShell windows:
 
@@ -49,7 +49,7 @@ The app requires PostgreSQL through `DATABASE_URL` or a PostgreSQL connection UR
 
 For an existing SQLite installation, stop the backend, back up `data/site.db`, create an empty PostgreSQL database, and run `python -m scripts.migrate_sqlite_to_postgres` with `DATABASE_URL` set. The migration preserves site, user, session, and booking IDs and refuses to write into a nonempty destination. Keep `data/uploads/` and `data/session.key` in place. Verify login, published pages, and enquiries before retiring the SQLite backup. To inspect the new database in pgAdmin 4, register the PostgreSQL server and open the configured database.
 
-For HTTPS deployments, set COOKIE_SECURE=1. Back up PostgreSQL with `pg_dump` and also back up `data/uploads/` and `data/session.key`. A custom domain needs DNS pointed at the deployment. The client publishes a public PageArc review link at `/s/<restaurant-slug>`; the admin opens that link, then selects **Approve & activate**. A separately installed host worker checks DNS, provisions Nginx and HTTPS, tests the published site, and only then activates the domain. Later client publishes on the same approved domain need no new approval; changing the domain requires activation again. Without the worker, activation reports that automation is unavailable; see `deploy/staging/README.md` for installation and a real-domain test.
+For HTTPS deployments, set COOKIE_SECURE=1. Back up PostgreSQL with `pg_dump` and also back up `data/uploads/` and `data/session.key`. A custom domain needs DNS pointed at the deployment. The client publishes a public WebCanvas review link at `/s/<restaurant-slug>`; the admin opens that link, then selects **Approve & activate**. A separately installed host worker checks DNS, provisions Nginx and HTTPS, tests the published site, and only then activates the domain. Later client publishes on the same approved domain need no new approval; changing the domain requires activation again. Without the worker, activation reports that automation is unavailable; see `deploy/staging/README.md` for installation and a real-domain test.
 
 ## Tests
 
@@ -71,26 +71,26 @@ Booking is a request and manual confirmation workflow. It does not check table c
 
 Publish runs in the background and the builder shows its progress: *Preparing your website files* → *Sending your website to the web* → *Live*. The previous version stays online until the new one is fully sent, and a failed update reports the error and keeps the old version. Each publish builds a static copy of the published site (kept as the last three releases in `data/releases/<site id>/`, or `RELEASE_DIR`), then hands it to the configured hosting provider. Admins can download the latest copy from the client table (**Download files**).
 
-The admin chooses one **Hosting provider** per client. Existing clients and API callers that omit the choice remain on PageArc. Cloudflare Pages is implemented for the first trial; Hostinger remains a selectable placeholder and reports that publishing is not configured.
+The admin chooses one **Hosting provider** per client. Existing clients and API callers that omit the choice remain on WebCanvas. Cloudflare Pages is implemented for the first trial; Hostinger remains a selectable placeholder and reports that publishing is not configured.
 
 ### Cloudflare Pages setup
 
 1. The first **Generate & upload website** automatically creates a separate **Direct Upload** Pages project for each Cloudflare client, with production branch `main`. The unique project name and actual Pages hostname are saved in the database and reused after later uploads, failed uploads, and server restarts. A reserved name lets interrupted project creation recover without creating a second destination.
 2. Install the Wrangler CLI on the publishing server and make `wrangler` available on `PATH` (or set `WRANGLER_BIN` to its executable path).
-3. Set `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with Cloudflare Pages Edit permission as server secrets. Do not put the token in the client form or repository. Restart PageArc after changing these settings.
+3. Set `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with Cloudflare Pages Edit permission as server secrets. Do not put the token in the client form or repository. Restart WebCanvas after changing these settings.
 4. `CLOUDFLARE_PROJECTS_JSON` is optional. Existing entries such as `{"kopi":"sitegenie-kopi"}` keep using those projects; clients without an entry are provisioned automatically. Database assignments are scoped to the Cloudflare account. Back up the database to preserve them.
 5. Publish the client site. The admin list and client publish status show the Pages test URL after a successful upload. Check the actual Pages URL before connecting a client domain.
-6. For a client domain on either plan, enter the `www` address in the builder and point its CNAME to the Pages hostname shown there. The admin selects **Approve & activate**; PageArc attaches the domain through the Pages API and checks its validation status. Share the custom domain only after the status becomes active.
+6. For a client domain on either plan, enter the `www` address in the builder and point its CNAME to the Pages hostname shown there. The admin selects **Approve & activate**; WebCanvas attaches the domain through the Pages API and checks its validation status. Share the custom domain only after the status becomes active.
 
-Cloudflare sites with booking or appointment enquiries must have a WhatsApp number before publishing. The exported form opens a prefilled, unsent WhatsApp message and makes no request to PageArc. The visitor must tap **Send**; the business confirms the enquiry in WhatsApp.
+Cloudflare sites with booking or appointment enquiries must have a WhatsApp number before publishing. The exported form opens a prefilled, unsent WhatsApp message and makes no request to WebCanvas. The visitor must tap **Send**; the business confirms the enquiry in WhatsApp.
 
-If Cloudflare credentials, project permissions, account capacity, or Wrangler are unavailable, publishing builds a downloadable release and a PageArc review link, then reports the external deployment as failed. Retry **Generate & upload website** after the admin resolves the problem. An upload error does not overwrite the previous Pages deployment. Automatically created projects use the actual `pages.dev` hostname returned by Cloudflare for website links and DNS instructions. Explicit legacy mappings continue to infer their hostname from the configured project name.
+If Cloudflare credentials, project permissions, account capacity, or Wrangler are unavailable, publishing builds a downloadable release and a WebCanvas review link, then reports the external deployment as failed. Retry **Generate & upload website** after the admin resolves the problem. An upload error does not overwrite the previous Pages deployment. Automatically created projects use the actual `pages.dev` hostname returned by Cloudflare for website links and DNS instructions. Explicit legacy mappings continue to infer their hostname from the configured project name.
 
 Local demo mode (`SITEGENIE_LOCAL_DEMO=1`) still simulates uploads and creates no Cloudflare projects. Local tests cover real integration behavior with mocked Cloudflare and Wrangler calls. To use the real integration locally, configure credentials and Wrangler and run with `SITEGENIE_LOCAL_DEMO=0`.
 
-For legacy PageArc clients, `HOSTING_PROVIDER` continues to choose the server's local publishing path:
+For legacy WebCanvas clients, `HOSTING_PROVIDER` continues to choose the server's local publishing path:
 
-- `sitegenie` (default): PageArc serves the published site itself, so nothing is uploaded.
+- `sitegenie` (default): WebCanvas serves the published site itself, so nothing is uploaded.
 - `folder`: copies each release into `HOSTING_FOLDER/<site slug>/` (swapped in only after the copy completes). Point a web server such as nginx at that folder, or sync it to a host.
 
 Hostinger deployment and domain activation are deferred. Its setup option remains for planning, but it cannot publish externally yet.
@@ -99,4 +99,4 @@ Hostinger deployment and domain activation are deferred. Its setup option remain
 
 Customers on both plans enter their website address in the builder's **URL & website status** step. The builder shows plain-language steps: add one DNS record at the domain provider, redirect the bare domain to `www`, then wait for the admin to activate HTTPS. Set `SITEGENIE_CNAME_TARGET` to the hostname customers should point their `www` CNAME at (for example the staging or Cloudflare-fronted hostname). If it is unset, the builder falls back to an A record using `SITEGENIE_PUBLIC_IPV4`. Customer-owned droplet hosting has been removed.
 
-For sites served by PageArc itself, `SITEGENIE_API_BASE` can record WhatsApp attempts as `started`, and sites without a WhatsApp number keep the existing PageArc booking endpoint. Static exports do not call either endpoint.
+For sites served by WebCanvas itself, `SITEGENIE_API_BASE` can record WhatsApp attempts as `started`, and sites without a WhatsApp number keep the existing WebCanvas booking endpoint. Static exports do not call either endpoint.
