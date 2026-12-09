@@ -1,3 +1,39 @@
+function trimHeaderLogo(image){
+  if(!image.naturalWidth||!image.naturalHeight)return;
+  try{
+    // Bound the scan cost for large uploads; this still exceeds header display resolution.
+    const scale=Math.min(1,1024/Math.max(image.naturalWidth,image.naturalHeight));
+    const canvas=document.createElement('canvas');
+    canvas.width=Math.max(1,Math.round(image.naturalWidth*scale));
+    canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));
+    const context=canvas.getContext('2d',{willReadFrequently:true});
+    context.drawImage(image,0,0,canvas.width,canvas.height);
+    const pixels=context.getImageData(0,0,canvas.width,canvas.height).data;
+    let left=canvas.width,top=canvas.height,right=-1,bottom=-1;
+    for(let y=0;y<canvas.height;y++)for(let x=0;x<canvas.width;x++){
+      if(pixels[(y*canvas.width+x)*4+3]){
+        left=Math.min(left,x);right=Math.max(right,x);
+        top=Math.min(top,y);bottom=Math.max(bottom,y);
+      }
+    }
+    if(right<left)return; // An entirely transparent upload has no artwork to trim.
+    // Leave a small transparent margin around antialiased edges.
+    left=Math.max(0,left-2);top=Math.max(0,top-2);
+    right=Math.min(canvas.width-1,right+2);bottom=Math.min(canvas.height-1,bottom+2);
+    if(left===0&&top===0&&right===canvas.width-1&&bottom===canvas.height-1)return;
+    const cropped=document.createElement('canvas');
+    cropped.width=right-left+1;cropped.height=bottom-top+1;
+    cropped.getContext('2d').drawImage(canvas,left,top,cropped.width,cropped.height,0,0,cropped.width,cropped.height);
+    image.src=cropped.toDataURL('image/png');
+  }catch{
+    // Keep the original logo when canvas access is unavailable (for example, cross-origin images).
+  }
+}
+const headerLogo=document.querySelector('.restaurant-brand img');
+if(headerLogo){
+  if(headerLogo.complete)trimHeaderLogo(headerLogo);
+  else headerLogo.addEventListener('load',()=>trimHeaderLogo(headerLogo),{once:true});
+}
 function updateStaticPromotions(today){
   if(!today){const now=new Date();today=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;}
   const offers=[...document.querySelectorAll('.promotion-offer[data-starts-on]')];
