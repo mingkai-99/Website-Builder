@@ -30,7 +30,7 @@ function populateEditForm(){
   $('edit-client-plan-warning').hidden=true;
   $('edit-client-hosting').textContent=hostLabel(client.hosting_provider);
 }
-function hostLabel(value){return {cloudflare:'Cloudflare',hostinger:'Hostinger',sitegenie:'Webass'}[value]||value||'-';}
+function hostLabel(value){return {cloudflare:'Cloudflare',hostinger:'Hostinger',sitegenie:'webaas'}[value]||value||'-';}
 function openEditClient(id){
   editingClientId=String(id);
   populateEditForm();
@@ -71,7 +71,7 @@ function renderClients(){
       if(client){client.domain_setup_state=response.ok?result.state:'failed';client.domain_setup_message=response.ok?'':result.detail||'Domain setup could not start';}
     }catch{
       const client=allClients.find(c=>String(c.id)===button.dataset.id);
-      if(client){client.domain_setup_state='failed';client.domain_setup_message='Could not reach Webass. Try again.';}
+      if(client){client.domain_setup_state='failed';client.domain_setup_message='Could not reach webaas. Try again.';}
     }
     renderClients();
     loadClients();
@@ -113,7 +113,7 @@ $('edit-client-form').onsubmit=async event=>{
     $('edit-client-message').className=response.ok?'success':'error';
     if(response.ok){await loadClients();populateEditForm();}
   }catch{
-    $('edit-client-message').textContent='Could not reach Webass. Try again.';
+    $('edit-client-message').textContent='Could not reach webaas. Try again.';
     $('edit-client-message').className='error';
   }finally{button.disabled=false;}
 };

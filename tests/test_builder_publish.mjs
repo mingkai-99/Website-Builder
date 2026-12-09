@@ -31,7 +31,7 @@ test('domain connection runs within upload and gives a truthful retry after uplo
   assert.equal(failed.publish.disabled, false);
 });
 
-test('first publish creates a public Webass review link awaiting admin approval', () => {
+test('first publish creates a public webaas review link awaiting admin approval', () => {
   const draft = publishState({ published: false, custom_domain: 'kopi.example.com', domain_active: false, slug: 'kopi' });
   assert.equal(draft.publish.textContent, 'Publish review link');
   assert.equal(draft['publish-heading'].textContent, 'Finish your website');
@@ -55,7 +55,7 @@ test('after admin approval client can update live site without another review', 
   assert.match(approved['publish-intro'].textContent, /upload.*menu.*update live website/i);
 });
 
-test('site without a custom domain publishes directly to its public Webass URL', () => {
+test('site without a custom domain publishes directly to its public webaas URL', () => {
   const draft = publishState({ published: false, custom_domain: '', domain_active: false, slug: 'kopi' });
   assert.equal(draft.publish.textContent, 'Publish website');
   assert.match(draft['publish-status'].textContent, /public immediately/);
@@ -81,7 +81,7 @@ test('review link summary points to the domain record step', () => {
 
 test('while publishing the button is locked and the status explains the wait', () => {
   const site = { published: true, custom_domain: '', domain_active: false, slug: 'kopi' };
-  const preparing = publishState(site, { state: 'building', host: 'Webass', uploads: false });
+  const preparing = publishState(site, { state: 'building', host: 'webaas', uploads: false });
   assert.equal(preparing.publish.disabled, true);
   assert.equal(preparing.publish.textContent, 'Publishing…');
   assert.match(preparing['publish-status'].textContent, /current version stays online/i);
@@ -99,7 +99,7 @@ test('a failed update says the previous version is still showing and offers a re
 
 test('live status shows when the live version was last updated', () => {
   const live = publishState({ published: true, custom_domain: '', domain_active: false, slug: 'kopi' },
-    { state: 'live', live_at: '2026-12-03T03:40:00Z', host: 'Webass', uploads: false });
+    { state: 'live', live_at: '2026-12-03T03:40:00Z', host: 'webaas', uploads: false });
   assert.equal(live.publish.disabled, false);
   assert.match(live['publish-status'].textContent, /Last updated/);
 });

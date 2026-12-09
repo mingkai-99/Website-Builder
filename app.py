@@ -387,7 +387,7 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
             con.execute("INSERT INTO users(email,password_hash,role,site_id) VALUES(?,?,'client',?)",
                         ("client@gmail.com", hash_password("Test@1234"), site_id))
 
-    app = FastAPI(title="Webass")
+    app = FastAPI(title="webaas")
     app.state.hosting = provider_from_env()
     app.state.external_hosting = external_providers_from_env()
     cloudflare_projects = CloudflareProjectStore(connect)

@@ -1,4 +1,4 @@
-"""Render a published Webass site into a self-contained static release."""
+"""Render a published webaas site into a self-contained static release."""
 
 import re
 import shutil

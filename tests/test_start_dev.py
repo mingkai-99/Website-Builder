@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 
-@pytest.mark.parametrize('title', ['Webass', 'WebCanvas', 'PageArc', 'SiteGenie'])
+@pytest.mark.parametrize('title', ['webaas', 'Webass', 'WebCanvas', 'PageArc', 'SiteGenie'])
 def test_launcher_recognizes_running_backend_without_restarting(title, tmp_path):
     shell = shutil.which('powershell.exe')
     if not shell:
