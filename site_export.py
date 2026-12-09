@@ -8,7 +8,6 @@ from pathlib import Path
 PAGE_LINK_RE = re.compile(r'href="\?page=([a-z]+)"')
 STATIC_RE = re.compile(r"/static/([A-Za-z0-9_][A-Za-z0-9_./-]*)")
 UPLOAD_RE = re.compile(r"/uploads/([1-9][0-9]*)/([a-f0-9]{32}\.(?:png|jpg|jpeg|webp|mp4|webm))")
-REMOTE_IFRAME_RE = re.compile(r'<iframe\b[^>]*\bsrc="https?://[^"]+"[^>]*>\s*</iframe>', re.IGNORECASE)
 REMOTE_IMPORT_RE = re.compile(r"@import\s+url\(['\"]https?://[^)]+\);\s*", re.IGNORECASE)
 
 
@@ -30,7 +29,6 @@ def export_site(render_page, out_dir: Path, static_dir: Path, upload_dir: Path, 
         html = render_page(page)
         page_html.append(html)
         html = PAGE_LINK_RE.sub(lambda match: 'href="' + ('/' if match.group(1) == 'home' else '/' + match.group(1) + '/') + '"', html)
-        html = REMOTE_IFRAME_RE.sub('<p class="map-offline">Open directions to view this location on a map.</p>', html)
         target = out_dir / ("index.html" if page == "home" else f"{page}/index.html")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(html, encoding="utf-8")
