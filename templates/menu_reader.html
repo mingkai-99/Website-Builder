@@ -1,13 +1,17 @@
 <div class="menu-reader-launch"><button type="button" class="secondary" data-menu-reader-open aria-haspopup="dialog" aria-controls="menu-reader">Enlarge {{ industry.catalog_title | lower }} <span aria-hidden="true">⤢</span></button></div>
 <dialog id="menu-reader" class="menu-reader" aria-labelledby="menu-reader-title" aria-describedby="menu-reader-help">
-  <header class="menu-reader-header"><div><h2 id="menu-reader-title">{{ industry.catalog_title }}</h2><p id="menu-reader-help">Pinch or use + / − to zoom. Drag to move around.</p></div><button type="button" data-reader-close autofocus aria-label="Close {{ industry.catalog_title | lower }} reader">Close <span aria-hidden="true">×</span></button></header>
+  <h2 id="menu-reader-title" hidden>{{ industry.catalog_title }}</h2>
+  <p id="menu-reader-help" hidden>The whole page fits the screen. Pinch or use + / − to zoom. Drag or use Shift plus arrow keys to move around.</p>
+  <button class="menu-reader-close" type="button" data-reader-close autofocus aria-label="Close {{ industry.catalog_title | lower }} reader" title="Close"><span aria-hidden="true">×</span></button>
   <div class="menu-reader-viewport" data-reader-viewport tabindex="0" aria-label="{{ industry.catalog_title }} page. Left and right arrows change pages. Shift plus arrow keys moves around the page.">
     <div class="menu-reader-stage" data-reader-stage><img data-reader-image alt="" draggable="false"></div>
     <p class="menu-reader-status" data-reader-status role="status"></p>
   </div>
-  <footer class="menu-reader-toolbar">
-    <div class="menu-reader-pages"><button type="button" data-reader-prev aria-label="Previous page">←</button><span data-reader-count aria-live="polite" aria-atomic="true"></span><button type="button" data-reader-next aria-label="Next page">→</button></div>
-    <div class="menu-reader-zoom"><button type="button" data-reader-out aria-label="Zoom out">−</button><output data-reader-zoom aria-label="Zoom level">100%</output><button type="button" data-reader-in aria-label="Zoom in">+</button><button type="button" data-reader-reset>Reset</button></div>
-  </footer>
+  <button class="menu-reader-arrow menu-reader-prev" type="button" data-reader-prev aria-label="Previous page">←</button>
+  <button class="menu-reader-arrow menu-reader-next" type="button" data-reader-next aria-label="Next page">→</button>
+  <div class="menu-reader-toolbar" role="group" aria-label="Page and zoom controls">
+    <span data-reader-count aria-live="polite" aria-atomic="true"></span>
+    <button type="button" data-reader-out aria-label="Zoom out">−</button><output data-reader-zoom aria-label="Zoom level">100%</output><button type="button" data-reader-in aria-label="Zoom in">+</button><button type="button" data-reader-reset>Reset</button>
+  </div>
   <div hidden>{% for page in uploaded_pages %}<span data-reader-page="{{ page }}"></span>{% endfor %}</div>
 </dialog>
