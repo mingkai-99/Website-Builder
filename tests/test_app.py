@@ -512,6 +512,7 @@ def test_uploaded_flipbook_can_mark_its_first_page_as_cover(client):
     preview = client.post("/api/client/preview", json=settings)
     assert preview.status_code == 200
     assert 'data-has-cover="true"' in preview.text
+    assert 'class="book-spread cover"' in preview.text
     assert client.put("/api/client/site", json=settings).status_code == 200
     assert client.get("/api/client/site").json()["menu_has_cover"] is True
     assert 'id="menu-has-cover"' in client.get("/builder").text

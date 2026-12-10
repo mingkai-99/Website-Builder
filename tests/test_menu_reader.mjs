@@ -48,17 +48,17 @@ function harness(currentPage = '2', pages = ['p1', 'p2', 'p3', 'p4']) {
   return { nodes, body, root, active, viewer, listeners, fire, document: doc };
 }
 
-test('opens current page at fit width, resets on navigation, respects boundaries', () => {
+test('opens current page at whole-page fit, resets on navigation, respects boundaries', () => {
   const h = harness();
   h.fire('open', 'click');
   assert.equal(h.nodes.dialog.open, true);
   assert.equal(h.nodes.image.src, 'p3');
-  assert.equal(h.nodes.image.style.width, '800px');
+  assert.equal(h.nodes.image.style.width, '400px');
   h.fire('in', 'click');
-  assert.equal(h.nodes.image.style.width, '1200px');
+  assert.equal(h.nodes.image.style.width, '600px');
   h.fire('next', 'click');
   assert.equal(h.nodes.image.src, 'p4');
-  assert.equal(h.nodes.image.style.width, '800px');
+  assert.equal(h.nodes.image.style.width, '400px');
   assert.equal(h.nodes.next.disabled, true);
   h.fire('next', 'click');
   assert.equal(h.nodes.image.src, 'p4');
@@ -73,11 +73,11 @@ test('clamps zoom, resets pan, and restores scrolling and focus on close', () =>
   assert.equal(h.body.style.overflow, 'hidden');
   assert.equal(h.root.style.overflow, 'hidden');
   for (let i = 0; i < 12; i++) h.fire('in', 'click');
-  assert.equal(h.nodes.image.style.width, '3200px');
+  assert.equal(h.nodes.image.style.width, '1600px');
   assert.equal(h.nodes.in.disabled, true);
   h.nodes.viewport.scrollTop = 200;
   h.fire('reset', 'click');
-  assert.equal(h.nodes.image.style.width, '800px');
+  assert.equal(h.nodes.image.style.width, '400px');
   assert.equal(h.nodes.viewport.scrollTop, 0);
   assert.equal(h.nodes.out.disabled, true);
   h.fire('close', 'click');
@@ -94,7 +94,7 @@ test('pinch zoom and cancellation allow a subsequent drag without changing pages
   h.fire('viewport', 'pointerdown', { pointerId: 1, clientX: 100, clientY: 100, button: 0 });
   h.fire('viewport', 'pointerdown', { pointerId: 2, clientX: 200, clientY: 100, button: 0 });
   h.fire('viewport', 'pointermove', { pointerId: 2, clientX: 300, clientY: 100 });
-  assert.equal(h.nodes.image.style.width, '1600px');
+  assert.equal(h.nodes.image.style.width, '800px');
   h.fire('viewport', 'pointercancel', { pointerId: 1 });
   h.fire('viewport', 'pointercancel', { pointerId: 2 });
   h.fire('viewport', 'pointerdown', { pointerId: 3, clientX: 300, clientY: 100, button: 0 });
@@ -109,8 +109,9 @@ test('invalid current index falls back to first page; resize and image load reca
   h.fire('open', 'click');
   assert.equal(h.nodes.image.src, 'p1');
   h.nodes.image.naturalWidth = 400;
+  h.nodes.image.naturalHeight = 200;
   h.fire('image', 'load');
-  assert.equal(h.nodes.image.style.width, '400px');
+  assert.equal(h.nodes.image.style.width, '800px');
   h.nodes.viewport.clientWidth = 300;
   h.listeners.resize();
   assert.equal(h.nodes.image.style.width, '300px');
@@ -120,12 +121,13 @@ test('invalid current index falls back to first page; resize and image load reca
   assert.equal(h.nodes.dialog.open, false);
 });
 
-test('vector preview pages fit width even when the browser reports a small intrinsic size', () => {
+test('vector preview pages whole-page fit even when the browser reports a small intrinsic size', () => {
   const h = harness('0', ['/static/menu-page-sample-1.svg']);
   h.nodes.image.naturalWidth = 106;
   h.nodes.image.naturalHeight = 150;
   h.fire('open', 'click');
-  assert.equal(h.nodes.image.style.width, '800px');
+  assert.ok(Math.abs(parseFloat(h.nodes.image.style.width) - 424) < 0.01);
+  assert.equal(h.nodes.image.style.height, '600px');
 });
 
 test('Shift plus arrows pans zoomed content without changing the page', () => {
@@ -139,7 +141,7 @@ test('Shift plus arrows pans zoomed content without changing the page', () => {
   assert.equal(h.nodes.viewport.scrollLeft, left + 80);
   assert.equal(h.nodes.viewport.scrollTop, top + 80);
   assert.equal(h.nodes.image.src, 'p1');
-  assert.equal(h.nodes.image.style.width, '1200px');
+  assert.equal(h.nodes.image.style.width, '600px');
 });
 
 test('Tab and Shift+Tab wrap through dialog controls', () => {
@@ -162,4 +164,30 @@ test('a failed page shows a message and another page can recover', () => {
   h.fire('image', 'load');
   assert.equal(h.nodes.image.style.visibility, 'visible');
   assert.equal(h.nodes.status.textContent, '');
+});
+
+
+test('landscape pages fit width and center vertically; zoom keeps the center fixed', () => {
+  const h = harness('0');
+  h.nodes.image.naturalWidth = 1600;
+  h.nodes.image.naturalHeight = 800;
+  h.fire('open', 'click');
+  assert.equal(h.nodes.image.style.width, '800px');
+  assert.equal(h.nodes.image.style.height, '400px');
+  assert.equal(h.nodes.stage.style.height, '600px');
+  h.fire('in', 'click');
+  assert.equal(h.nodes.image.style.width, '1200px');
+  assert.equal(h.nodes.viewport.scrollTop, 0);
+  assert.equal(h.nodes.viewport.scrollLeft, 200);
+});
+
+test('portrait pages fit height and keep the center fixed when zoomed', () => {
+  const h = harness('0');
+  h.fire('open', 'click');
+  assert.equal(h.nodes.image.style.height, '600px');
+  h.fire('in', 'click');
+  assert.equal(h.nodes.viewport.scrollTop, 150);
+  h.fire('reset', 'click');
+  assert.equal(h.nodes.image.style.height, '600px');
+  assert.equal(h.nodes.viewport.scrollTop, 0);
 });

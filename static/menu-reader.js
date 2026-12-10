@@ -15,12 +15,14 @@
 
   function layout() {
     if (!dialog.open) return;
-    const vector = /\.svg(?:[?#]|$)/i.test(pages[page]);
-    baseWidth = vector ? viewport.clientWidth : Math.min(viewport.clientWidth, image.naturalWidth || viewport.clientWidth);
+    const ratio = image.naturalWidth && image.naturalHeight ? image.naturalHeight / image.naturalWidth : 1;
+    baseWidth = Math.min(viewport.clientWidth, viewport.clientHeight / ratio);
     const width = baseWidth * zoom;
+    const height = width * ratio;
     image.style.width = width + 'px';
-    image.style.height = image.naturalWidth ? width * image.naturalHeight / image.naturalWidth + 'px' : 'auto';
+    image.style.height = height + 'px';
     stage.style.width = Math.max(viewport.clientWidth, width) + 'px';
+    stage.style.height = Math.max(viewport.clientHeight, height) + 'px';
     zoomLabel.textContent = Math.round(zoom * 100) + '%';
     zoomOut.disabled = zoom <= 1;
     zoomIn.disabled = zoom >= 4;
@@ -32,13 +34,14 @@
     from ||= { x: rect.left + viewport.clientWidth / 2, y: rect.top + viewport.clientHeight / 2 };
     to ||= from;
     const oldWidth = baseWidth * zoom;
+    const oldHeight = parseFloat(image.style.height) || oldWidth;
     const imageX = (viewport.scrollLeft + from.x - rect.left - Math.max(0, (viewport.clientWidth - oldWidth) / 2)) / (oldWidth || 1);
-    const imageY = (viewport.scrollTop + from.y - rect.top) / (oldWidth || 1);
+    const imageY = (viewport.scrollTop + from.y - rect.top - Math.max(0, (viewport.clientHeight - oldHeight) / 2)) / (oldWidth || 1);
     zoom = clamp(value, 1, 4);
     layout();
     const width = baseWidth * zoom;
     viewport.scrollLeft = imageX * width + Math.max(0, (viewport.clientWidth - width) / 2) - (to.x - rect.left);
-    viewport.scrollTop = imageY * width - (to.y - rect.top);
+    viewport.scrollTop = imageY * width + Math.max(0, (viewport.clientHeight - parseFloat(image.style.height)) / 2) - (to.y - rect.top);
   }
 
   function resetView() {
