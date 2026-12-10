@@ -136,7 +136,7 @@ if(singleMenu){
   const next=singleMenu.querySelector('.single-page-next');
   const count=singleMenu.querySelector('.single-page-count');
   let page=0,startX=null;
-  function show(){image.src=pages[page];image.alt='Menu page '+(page+1);count.textContent='Page '+(page+1)+' of '+pages.length;prev.disabled=page===0;next.disabled=page>=pages.length-1;}
+  function show(){singleMenu.dataset.currentPage=page;image.src=pages[page];image.alt='Menu page '+(page+1);count.textContent='Page '+(page+1)+' of '+pages.length;prev.disabled=page===0;next.disabled=page>=pages.length-1;}
   function go(direction){const target=Math.min(pages.length-1,Math.max(0,page+direction));if(target!==page){page=target;show();}}
   prev.onclick=()=>go(-1);next.onclick=()=>go(1);
   singleMenu.addEventListener('keydown',event=>{if(event.key==='ArrowRight'||event.key==='ArrowLeft'){event.preventDefault();go(event.key==='ArrowRight'?1:-1);}});
@@ -158,7 +158,7 @@ if(cornerBook){
     const width=500,height=Math.round(width/ratio);
     const flip=new St.PageFlip(holder,{width,height,size:'stretch',minWidth:150,maxWidth:700,minHeight:150,maxHeight:1100,showCover:false,usePortrait:true,mobileScrollSupport:false,flippingTime:900,maxShadowOpacity:.45,drawShadow:true,showPageCorners:false,clickEventForward:false,disableFlipByClick:false});
     flip.loadFromImages(pages);
-    const update=()=>{const index=flip.getCurrentPageIndex(),total=flip.getPageCount();const first=index+1,last=Math.min(total,first+(flip.getOrientation()==='landscape'?1:0));count.textContent='Pages '+first+(last>first?'–'+last:'')+' of '+total;prev.disabled=index<=0;next.disabled=index+(flip.getOrientation()==='landscape'?2:1)>=total;};
+    const update=()=>{const index=flip.getCurrentPageIndex();uploadedBook.dataset.currentPage=index;const total=flip.getPageCount();const first=index+1,last=Math.min(total,first+(flip.getOrientation()==='landscape'?1:0));count.textContent='Pages '+first+(last>first?'–'+last:'')+' of '+total;prev.disabled=index<=0;next.disabled=index+(flip.getOrientation()==='landscape'?2:1)>=total;};
     flip.on('flip',update);flip.on('changeOrientation',update);update();
     prev.onclick=()=>flip.flipPrev('bottom');next.onclick=()=>flip.flipNext('bottom');
     uploadedBook.addEventListener('keydown',event=>{if(event.key==='ArrowRight'){event.preventDefault();flip.flipNext('bottom');}if(event.key==='ArrowLeft'){event.preventDefault();flip.flipPrev('bottom');}});
@@ -175,7 +175,7 @@ if(uploadedBook&&!cornerBook){
   const prev=uploadedBook.querySelector('.book-prev'),next=uploadedBook.querySelector('.book-next'),count=uploadedBook.querySelector('.book-count');
   const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)');let spread=minSpread,busy=false,startX=null,suppressClick=false;
   function image(node,index){node.hidden=index<0||index>=pages.length;node.removeAttribute('src');if(!node.hidden){node.src=pages[index];node.alt=hasCover&&index===0?'Menu cover':'Menu page '+(index+1-offset);}}
-  function show(){const cover=hasCover&&spread===-1;spreadBox.classList.toggle('cover',cover);image(left,cover?-1:offset+spread*2);image(right,cover?0:offset+spread*2+1);prev.disabled=spread===minSpread;next.disabled=cover?total===0:(spread+1)*2>=total;const first=spread*2+1,last=Math.min(total,first+1);count.textContent=cover?'Cover':'Pages '+first+(last>first?'–'+last:'')+' of '+total;}
+  function show(){const cover=hasCover&&spread===-1;uploadedBook.dataset.currentPage=cover?0:offset+spread*2;spreadBox.classList.toggle('cover',cover);image(left,cover?-1:offset+spread*2);image(right,cover?0:offset+spread*2+1);prev.disabled=spread===minSpread;next.disabled=cover?total===0:(spread+1)*2>=total;const first=spread*2+1,last=Math.min(total,first+1);count.textContent=cover?'Cover':'Pages '+first+(last>first?'–'+last:'')+' of '+total;}
   function go(direction){
     if(busy||direction<0&&spread===minSpread||direction>0&&(spread===-1?total===0:(spread+1)*2>=total))return;
     const target=spread+direction;

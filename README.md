@@ -15,6 +15,7 @@ A first working version of a multi-client website platform for F&B, product cata
 - Basic and Premium plans assigned when an admin creates a restaurant: Basic offers preset themes and the header, main, about, menu, locations, and footer sections; Premium unlocks custom theme, promotions, booking, careers, video, and several About sections. Both plans can enter a custom domain and publish
 - Three coordinated visual themes plus a Custom colors option for brand and page background colors, and three hero compositions, with sample food photography in the preview
 - Dish menu layouts for lists and categories; uploaded menus can scroll, turn as facing pages, or show one portrait or landscape page at a time with arrows
+- Uploaded menus include an Enlarge menu reader with single-page viewing, 1–4× zoom, pinch zoom and dragging. Left/right arrows change pages, Shift + arrow keys pan, and Escape closes the reader at the original browsing position.
 - Optional promotions with announcement, image banner, and offer card layouts; up to six offers with images, buttons, and optional dates
 - Three header layouts, a choice between section links and separate navigation pages, promotion banner, and careers section
 - Side-by-side template choices and a live desktop/mobile preview of unsaved edits
