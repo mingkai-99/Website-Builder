@@ -1502,7 +1502,7 @@ def create_app(db_path=None, upload_dir=None, database_url=None):
         if site["career_enabled"]:
             navigation_links.append(("careers", "Careers"))
         if site["booking_enabled"]:
-            navigation_links.append(("book", industry["booking_action"]))
+            navigation_links.append(("book", "Reservation" if industry["key"] == "fnb" else industry["booking_action"]))
         if site.get("template_building"):
             section_steps = {"about": "about", "promotions": "promotion", "menu": "menu", "locations": "location", "careers": "career", "book": "booking"}
             navigation_links = [(key, label) for key, label in navigation_links if site["template_progress"][section_steps[key]]]

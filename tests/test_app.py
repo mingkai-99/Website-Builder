@@ -1698,9 +1698,9 @@ def test_information_footer_explore_matches_navigation_links(client, navigation_
     footer_links = preview.text.split('<nav aria-label="Footer links"><h3>Explore</h3>', 1)[1].split('</nav>', 1)[0]
     assert header_links == footer_links
     assert [header_links.index('>' + label + '</a>') for label in
-            ('About', 'Promotions', 'Menu', 'Locations', 'Careers', 'Book a table')] == sorted(
+            ('About', 'Promotions', 'Menu', 'Locations', 'Careers', 'Reservation')] == sorted(
                 header_links.index('>' + label + '</a>') for label in
-                ('About', 'Promotions', 'Menu', 'Locations', 'Careers', 'Book a table'))
+                ('About', 'Promotions', 'Menu', 'Locations', 'Careers', 'Reservation'))
     assert ('?page=promotions' if navigation_mode == 'pages' else '#promotions') in footer_links
     assert client.put("/api/client/site", json=draft).status_code == 200
     assert client.post("/api/client/publish").status_code == 200
