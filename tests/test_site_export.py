@@ -43,6 +43,15 @@ def test_export_preserves_embedded_map_and_directions_but_removes_external_font(
     assert "fonts.googleapis.com" not in (tmp_path / "export" / "static" / "style.css").read_text(encoding="utf-8")
 
 
+def test_export_includes_menu_reader_assets(tmp_path):
+    static_dir = Path(__file__).resolve().parents[1] / "static"
+    html = '<link rel="stylesheet" href="/static/menu-reader.css?v=20261210-1"><script src="/static/menu-reader.js?v=20261210-1"></script>'
+    files = export_site(lambda page: html, tmp_path / "export", static_dir, tmp_path / "uploads", site_id=1, pages=["menu"])
+    for name in ("menu-reader.css", "menu-reader.js"):
+        assert f"static/{name}" in files
+        assert (tmp_path / "export" / "static" / name).read_text(encoding="utf-8") == (static_dir / name).read_text(encoding="utf-8")
+
+
 def test_export_ships_only_referenced_static_files(tmp_path):
     static_dir = tmp_path / "source-static"
     static_dir.mkdir()

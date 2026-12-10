@@ -519,6 +519,26 @@ def test_uploaded_flipbook_can_mark_its_first_page_as_cover(client):
     assert client.put("/api/client/site", json={"menu_has_cover": "yes"}).status_code == 400
 
 
+@pytest.mark.parametrize("style", ["flip", "single", "list"])
+def test_uploaded_menu_fullscreen_reader_preview_and_publish(client, style):
+    make_client(client)
+    login(client, "owner@kopi.test", "OwnerPass123!")
+    upload = client.post("/api/client/upload", files={"file": ("menu.png", b"\x89PNG\r\n\x1a\nmenu page", "image/png")})
+    assert upload.status_code == 200
+    pages = [upload.json()["url"]]
+    draft = {"menu_source": "upload", "menu_style": style, "menu_source_selected": True, "menu_pages": pages}
+    preview = client.post("/api/client/preview", json=draft)
+    assert preview.status_code == 200
+    assert 'data-menu-reader-open' in preview.text
+    assert '<dialog id="menu-reader"' in preview.text
+    assert '/static/menu-reader.js' in preview.text
+    assert '/static/menu-reader.css' in preview.text
+    assert all(f'data-reader-page="{page}"' in preview.text for page in pages)
+    assert client.put("/api/client/site", json=draft).status_code == 200
+    assert client.post("/api/client/publish").status_code == 200
+    assert '<dialog id="menu-reader"' in client.get("/s/kopi").text
+
+
 def test_uploaded_menu_single_page_viewer_preview_and_publish(client):
     make_client(client)
     login(client, "owner@kopi.test", "OwnerPass123!")
