@@ -8,12 +8,12 @@
 .menu-reader button:disabled{opacity:.4;cursor:default}
 .menu-reader button:focus-visible,.menu-reader-viewport:focus-visible{outline:3px solid #a9d3ff;outline-offset:-3px}
 .menu-reader .menu-reader-close{position:absolute;top:max(8px,env(safe-area-inset-top));right:max(4px,env(safe-area-inset-right));z-index:2;font-size:24px}
-.menu-reader-viewport{position:absolute;top:max(8px,env(safe-area-inset-top));right:calc(52px + env(safe-area-inset-right));bottom:calc(68px + env(safe-area-inset-bottom));left:calc(52px + env(safe-area-inset-left));overflow:auto;overscroll-behavior:contain;touch-action:none;cursor:grab;min-width:0;min-height:0;scroll-behavior:auto}
+.menu-reader-viewport{position:absolute;top:max(8px,env(safe-area-inset-top));right:env(safe-area-inset-right);bottom:calc(68px + env(safe-area-inset-bottom));left:env(safe-area-inset-left);overflow:auto;overscroll-behavior:contain;touch-action:none;cursor:grab;min-width:0;min-height:0;scroll-behavior:auto}
 .menu-reader-viewport:active{cursor:grabbing}
 .menu-reader-stage{display:flex;align-items:center;justify-content:center;min-height:100%}
 .menu-reader .menu-reader-stage img{display:block;flex:none;max-width:none;max-height:none;margin:0;padding:0;object-fit:fill;border:0;border-radius:0;box-shadow:none;user-select:none;-webkit-user-drag:none}
 .menu-reader-status{position:absolute;top:20px;left:8px;right:8px;margin:0;text-align:center;color:#fff;pointer-events:none}
-.menu-reader .menu-reader-arrow{position:absolute;top:calc((100% + max(8px,env(safe-area-inset-top)) - 68px - env(safe-area-inset-bottom)) / 2);transform:translateY(-50%);z-index:2;border-radius:50%;font-size:22px}
+.menu-reader .menu-reader-arrow{position:absolute;top:calc((100% + max(8px,env(safe-area-inset-top)) - 68px - env(safe-area-inset-bottom)) / 2);transform:translateY(-50%);z-index:2;border-radius:50%;font-size:22px;background:#34373db3;backdrop-filter:blur(4px)}
 .menu-reader-prev{left:max(4px,env(safe-area-inset-left))}
 .menu-reader-next{right:max(4px,env(safe-area-inset-right))}
 .menu-reader-toolbar{position:absolute;bottom:max(8px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);z-index:2;display:flex;align-items:center;justify-content:center;gap:4px;width:max-content;max-width:calc(100% - 16px);box-sizing:border-box;padding:6px;background:#292b2ff2;border:1px solid #555b65;border-radius:12px;box-shadow:0 3px 12px #0004}
